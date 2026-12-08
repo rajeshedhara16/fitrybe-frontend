@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="launch_bg_color">#0C0F16</color>
+    <!-- Tints the status-bar icon and the accent line on a notification. The
+         brand orange, matching AppTheme.primaryOrange. -->
+    <color name="notification_accent">#FF5722</color>
 </resources>

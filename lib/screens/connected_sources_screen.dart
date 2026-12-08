@@ -243,13 +243,14 @@ class _ConnectedSourcesScreenState extends State<ConnectedSourcesScreen> {
               if (enabled) ...[
                 const SizedBox(height: 14),
                 SizedBox(
-                  height: 44,
+                  height: 50,
                   child: OutlinedButton(
                     onPressed: _busy ? null : _syncNow,
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white,
                       side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
                       shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                     ),
                     child: _busy
                         ? const SizedBox(
@@ -259,9 +260,11 @@ class _ConnectedSourcesScreenState extends State<ConnectedSourcesScreen> {
                           )
                         : Text(
                             'Sync now',
+                            maxLines: 1,
                             style: GoogleFonts.hankenGrotesk(
                               fontWeight: FontWeight.bold,
                               fontSize: 14,
+                              height: 1.2,
                             ),
                           ),
                   ),
@@ -538,7 +541,7 @@ class _ConnectedSourcesScreenState extends State<ConnectedSourcesScreen> {
                   const SizedBox(height: 18),
                   SizedBox(
                     width: double.infinity,
-                    height: 46,
+                    height: 52,
                     child: ElevatedButton(
                       onPressed: busy ? null : run,
                       style: ElevatedButton.styleFrom(
@@ -547,6 +550,7 @@ class _ConnectedSourcesScreenState extends State<ConnectedSourcesScreen> {
                         foregroundColor: Colors.white,
                         elevation: 0,
                         shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
                       ),
                       child: busy
                           ? const SizedBox(
@@ -559,9 +563,12 @@ class _ConnectedSourcesScreenState extends State<ConnectedSourcesScreen> {
                             )
                           : Text(
                               isConnected ? 'Sync now' : 'Connect $_storeName',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: GoogleFonts.hankenGrotesk(
                                 fontWeight: FontWeight.bold,
-                                fontSize: 14,
+                                fontSize: 15,
+                                height: 1.2,
                               ),
                             ),
                     ),

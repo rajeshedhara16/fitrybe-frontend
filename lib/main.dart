@@ -5,6 +5,7 @@ import 'screens/welcome_screen.dart';
 import 'screens/user_details_screen.dart';
 import 'screens/splash_screen.dart';
 import 'services/api_client.dart';
+import 'services/app_navigator.dart';
 import 'services/session_service.dart';
 
 void main() async {
@@ -22,6 +23,10 @@ class FitrybeApp extends StatelessWidget {
       title: 'fitrybe',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme,
+      // Held globally so a tapped notification can open a screen without a
+      // BuildContext — a notification tapped while Fitrybe was closed is
+      // delivered before any screen exists.
+      navigatorKey: AppNavigator.key,
       home: const _SessionGate(),
     );
   }

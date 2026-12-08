@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'subscription_screen.dart';
 import 'about_screen.dart';
 import 'connected_sources_screen.dart';
+import 'notification_settings_screen.dart';
 import 'privacy_screen.dart';
 import 'units_screen.dart';
 import 'account_security_screen.dart';
@@ -122,7 +123,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: 'Push alerts, trybe invites, and kudos',
                   onTap: () {
                     HapticFeedback.lightImpact();
-                    _showComingSoon('Notification preferences coming soon.');
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const NotificationSettingsScreen(),
+                      ),
+                    );
                   },
                 ),
                 _buildSettingsTile(

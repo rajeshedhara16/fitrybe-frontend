@@ -915,6 +915,53 @@ class ApiService {
     return res.statusCode < 300;
   }
 
+  /// Registers this phone as somewhere to send push notifications, by its
+  /// Firebase Installation ID.
+  ///
+  /// Called on every launch, not only the first: the id changes whenever the
+  /// app is reinstalled or restored to a new phone, and registering an existing
+  /// one moves it to whoever is signed in now.
+  ///
+  /// Throws so [PushService] can log the reason and try again next launch.
+  static Future<Map<String, dynamic>> registerDevice({
+    required String fid,
+    required String platform,
+  }) async {
+    final res = await _client.post(
+      '/notifications/devices',
+      body: {'fid': fid, 'platform': platform},
+    );
+    return _ensureOk(res);
+  }
+
+  /// Stops this phone receiving the signed-out athlete's notifications.
+  static Future<bool> unregisterDevice(String fid) async {
+    final res = await _client.delete(
+      '/notifications/devices',
+      body: {'fid': fid},
+    );
+    return res.statusCode < 300;
+  }
+
+  /// Which kinds of push this athlete wants, and whether the server can send
+  /// any at all. An account that has never changed a setting gets the
+  /// defaults rather than an empty map.
+  static Future<Map<String, dynamic>> getNotificationPreferences() async {
+    final res = await _client.get('/notifications/preferences');
+    return _ensureOk(res);
+  }
+
+  /// Changes some of them. Only the switches passed are touched, so a screen
+  /// can send the one that was flipped.
+  static Future<Map<String, dynamic>> updateNotificationPreferences(
+      Map<String, bool> changes) async {
+    final res = await _client.patch(
+      '/notifications/preferences',
+      body: changes,
+    );
+    return _ensureOk(res);
+  }
+
   // ── 9. USERS & SOCIAL GRAPH ────────────────────────────────────────────────
 
   static Future<Map<String, dynamic>> getUserProfile(String userId) async {

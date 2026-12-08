@@ -83,7 +83,16 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>
+		<!-- Lets a push wake the app, which is what delivers a notification
+		     while Fitrybe is in the background or closed. -->
+		<string>remote-notification</string>
 	</array>
+	<!-- Push is addressed by Firebase Installation ID rather than the
+	     deprecated registration token, which this opts into. Must match the
+	     firebase_messaging_installation_id_enabled flag in the Android
+	     manifest, or the two platforms would register different ways. -->
+	<key>FirebaseMessagingInstallationIdEnabled</key>
+	<true/>
 	<!-- Google Sign-In. Both values come from the *iOS* OAuth client in the
 	     Google Cloud console and must be replaced before an iOS build will
 	     sign in. Neither is a secret; they ship in every copy of the app.

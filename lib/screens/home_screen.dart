@@ -28,6 +28,9 @@ import '../services/health_import.dart';
 import '../services/health_service.dart';
 import '../services/session_service.dart';
 import '../services/notification_service.dart';
+import '../services/notification_router.dart';
+import '../services/push_service.dart';
+import '../services/app_navigator.dart';
 import '../services/live_session.dart';
 import '../widgets/live_session_banner.dart';
 import '../widgets/post_options_sheet.dart';
@@ -102,6 +105,11 @@ class _HomeScreenState extends State<HomeScreen> {
     socket.on('clique:started', _onLobbyChanged);
     // Seeds the notifications badge and keeps it live while the app is open.
     NotificationService().start();
+    // Registers this phone for push and picks up a notification that was
+    // tapped to launch the app, which arrives before any screen exists.
+    PushService().start().then((_) => NotificationRouter.flushPending());
+    // A tapped notification that points at a tab rather than a screen.
+    AppNavigator.requestedTab.addListener(_onTabRequested);
     _loadBackendFeed();
     _loadSuggestedUsers();
     _loadAnalytics();
@@ -116,6 +124,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _onLobbyChanged(dynamic _) {
     if (mounted) _loadLiveSessions();
+  }
+
+  /// Brings forward a tab something else asked for — a tapped invite wanting
+  /// the notifications list, for instance.
+  void _onTabRequested() {
+    if (!mounted) return;
+    final index = AppNavigator.requestedTab.value.tab;
+    if (index == _currentNavIndex) return;
+    setState(() => _currentNavIndex = index);
   }
 
   Future<void> _loadLiveSessions() async {
@@ -176,6 +193,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _searchDebounce?.cancel();
     _searchController.dispose();
     _searchFocusNode.dispose();
+    AppNavigator.requestedTab.removeListener(_onTabRequested);
     _progressPageController.dispose();
     super.dispose();
   }

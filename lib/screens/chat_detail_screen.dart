@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import '../services/api_service.dart';
+import '../services/push_service.dart';
 import '../services/session_service.dart';
 import '../services/socket_service.dart';
 import '../widgets/state_views.dart';
@@ -61,6 +62,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   @override
   void initState() {
     super.initState();
+    // While this chat is open, a push about it would raise a banner over the
+    // very messages it is announcing.
+    PushService().suppress('MESSAGE:${widget.chatId}');
     _loadMessages();
     _joinRealtimeRoom();
   }
@@ -177,6 +181,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
   @override
   void dispose() {
+    // Pushes about this chat are worth showing again now it is closed.
+    PushService().suppress(null);
     SocketService()
       ..off('chat:message')
       ..off('chat:message_deleted')
