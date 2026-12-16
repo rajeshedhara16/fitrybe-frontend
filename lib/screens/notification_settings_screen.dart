@@ -94,6 +94,22 @@ class _NotificationSettingsScreenState extends State<NotificationSettingsScreen>
   void initState() {
     super.initState();
     _load();
+    // Permission is usually granted while this screen sits in the background
+    // and the phone's settings are in front. PushService notices on resume;
+    // these are how the banner hears about it and takes itself away.
+    PushService().unavailableReason.addListener(_onPushStateChanged);
+    PushService().isRegistered.addListener(_onPushStateChanged);
+  }
+
+  @override
+  void dispose() {
+    PushService().unavailableReason.removeListener(_onPushStateChanged);
+    PushService().isRegistered.removeListener(_onPushStateChanged);
+    super.dispose();
+  }
+
+  void _onPushStateChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _load() async {
@@ -334,18 +350,57 @@ class _NotificationSettingsScreenState extends State<NotificationSettingsScreen>
           const Icon(Icons.info_outline_rounded, color: _accent, size: 20),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              message,
-              style: GoogleFonts.hankenGrotesk(
-                color: Colors.white70,
-                fontSize: 13,
-                height: 1.4,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  message,
+                  style: GoogleFonts.hankenGrotesk(
+                    color: Colors.white70,
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
+                ),
+                // Only the phone's own permission is something we can offer to
+                // fix from here. The other two cases are a server without
+                // credentials and a registration that has not landed yet,
+                // neither of which a button on this screen can do anything
+                // about, so none is offered.
+                if (_pushConfigured && reason != null) ...[
+                  const SizedBox(height: 12),
+                  GestureDetector(
+                    onTap: _turnOnNotifications,
+                    child: Text(
+                      'Turn on notifications',
+                      style: GoogleFonts.hankenGrotesk(
+                        color: _accent,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        height: 1.2,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ],
       ),
     );
+  }
+
+  /// Asks again if the phone will still show the prompt, and sends them to
+  /// their settings if it will not — which on Android is the usual case once
+  /// the prompt has been refused.
+  Future<void> _turnOnNotifications() async {
+    HapticFeedback.selectionClick();
+    final granted = await PushService().requestPermissionAgain();
+    if (!mounted) return;
+    if (granted) {
+      setState(() {});
+      return;
+    }
+    await PushService().openPhoneSettings();
   }
 
   Widget _toggle({

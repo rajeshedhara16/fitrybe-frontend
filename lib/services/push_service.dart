@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 import 'dart:ui' show Color;
 
+import 'package:app_settings/app_settings.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'api_service.dart';
@@ -98,6 +100,11 @@ class PushService {
 
   bool _started = false;
 
+  /// True between signing in and signing out. The lifecycle listener outlives
+  /// a session, and without this it would re-register the phone for an
+  /// account that has just signed out.
+  bool _active = false;
+
   /// This installation's Firebase Installation ID — the address a push is sent
   /// to. Remembered so signing out can tell the server to forget it.
   String? _fid;
@@ -117,6 +124,7 @@ class PushService {
   /// which is what makes calling it on every launch correct.
   Future<void> start() async {
     if (!await _ensureFirebase()) return;
+    _active = true;
 
     if (!_started) {
       _started = true;
@@ -140,6 +148,16 @@ class PushService {
         _fid = fid;
         _register(fid);
       });
+
+      // Permission can be granted outside Fitrybe — from the banner on the
+      // notification settings screen, or from the phone's own settings app.
+      // Nothing tells us when that happens, so the next time we come forward
+      // we look again. Without this, someone who does exactly what the banner
+      // asks comes back to a screen still insisting notifications are off.
+      // Not stored: the listener registers itself with the widgets binding,
+      // which keeps it alive, and this one is meant to last as long as the
+      // app does — it has to outlive any single sign-in.
+      AppLifecycleListener(onResume: _recheckPermission);
     }
 
     final granted = await _requestPermission();
@@ -148,6 +166,49 @@ class PushService {
     await _registerInstallation();
   }
 
+  /// Registers this phone if permission has been granted since we last looked.
+  ///
+  /// Reads the current state rather than asking for it: a request raises a
+  /// dialog, and one of those every time the app is reopened would be worse
+  /// than the problem it solves.
+  Future<void> _recheckPermission() async {
+    if (!_active || isRegistered.value || Firebase.apps.isEmpty) return;
+    try {
+      final settings = await FirebaseMessaging.instance.getNotificationSettings();
+      if (!_isGranted(settings.authorizationStatus)) return;
+      unavailableReason.value = null;
+      await _registerInstallation();
+    } catch (e) {
+      debugPrint('PushService: could not re-check permission: $e');
+    }
+  }
+
+  /// Asks for permission again, for a screen offering to turn push on.
+  ///
+  /// Returns false when the athlete has to do it themselves, which is the
+  /// usual answer on Android once the prompt has been refused: the system
+  /// stops showing it and only the settings app can change the answer.
+  /// [openPhoneSettings] is where that leads.
+  Future<bool> requestPermissionAgain() async {
+    if (!await _ensureFirebase()) return false;
+    final granted = await _requestPermission();
+    if (granted) await _registerInstallation();
+    return granted;
+  }
+
+  /// Opens this app's notification settings on the phone.
+  Future<void> openPhoneSettings() async {
+    try {
+      await AppSettings.openAppSettings(type: AppSettingsType.notification);
+    } catch (e) {
+      debugPrint('PushService: could not open phone settings: $e');
+    }
+  }
+
+  static bool _isGranted(AuthorizationStatus status) =>
+      status == AuthorizationStatus.authorized ||
+      status == AuthorizationStatus.provisional;
+
   /// Stops this phone receiving the signed-out athlete's notifications.
   ///
   /// Called before the session is torn down, while the token can still be
@@ -155,6 +216,7 @@ class PushService {
   /// would keep getting the previous one's invitations.
   Future<void> stop() async {
     final fid = _fid;
+    _active = false;
     isRegistered.value = false;
     if (fid == null) return;
     _fid = null;
@@ -242,9 +304,7 @@ class PushService {
   Future<bool> _requestPermission() async {
     try {
       final settings = await FirebaseMessaging.instance.requestPermission();
-      final status = settings.authorizationStatus;
-      final granted = status == AuthorizationStatus.authorized ||
-          status == AuthorizationStatus.provisional;
+      final granted = _isGranted(settings.authorizationStatus);
       if (!granted) {
         unavailableReason.value =
             'Notifications are turned off for Fitrybe in your phone settings.';

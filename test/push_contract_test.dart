@@ -90,6 +90,52 @@ void main() {
       );
     });
 
+    test('the iOS Firebase config, if present, is in the app bundle', () {
+      // Putting GoogleService-Info.plist in ios/Runner is only half of it: it
+      // also has to be in the Runner target's Resources build phase, or it is
+      // never copied into the built app. Firebase then finds no configuration,
+      // push silently never works, and nothing about the build says so. This
+      // is the single most common iOS push mistake, and a regenerated or
+      // merged project file is all it takes to undo it.
+      final plist = File('ios/Runner/GoogleService-Info.plist');
+      if (!plist.existsSync()) {
+        markTestSkipped('GoogleService-Info.plist has not been added yet');
+        return;
+      }
+
+      final project = File('ios/Runner.xcodeproj/project.pbxproj').readAsStringSync();
+
+      final fileRef = RegExp(
+        r'([0-9A-F]{24}) /\* GoogleService-Info\.plist \*/ = \{isa = PBXFileReference',
+      ).firstMatch(project);
+      expect(fileRef, isNotNull,
+          reason: 'the plist is not referenced by the Xcode project at all');
+
+      final buildFile = RegExp(
+        r'([0-9A-F]{24}) /\* GoogleService-Info\.plist in Resources \*/ = '
+        r'\{isa = PBXBuildFile; fileRef = ([0-9A-F]{24})',
+      ).firstMatch(project);
+      expect(buildFile, isNotNull,
+          reason: 'the plist has no build-file entry, so no phase can include it');
+      expect(buildFile!.group(2), fileRef!.group(1),
+          reason: 'the build file points at a different object than the plist');
+
+      // And that build file must actually be listed in the Runner target's
+      // Resources phase — the step that does the copying.
+      final resources = RegExp(
+        r'97C146EC1CF9000F007C117D /\* Resources \*/ = \{(.*?)\};',
+        dotAll: true,
+      ).firstMatch(project);
+      expect(resources, isNotNull,
+          reason: "the Runner target's Resources build phase was not found");
+      expect(
+        resources!.group(1),
+        contains(buildFile.group(1)!),
+        reason: 'the plist is in the project but not in the Resources build '
+            'phase, so it will not reach the app bundle',
+      );
+    });
+
     test('iOS may be woken by one', () {
       expect(
         File('ios/Runner/Info.plist').readAsStringSync(),
