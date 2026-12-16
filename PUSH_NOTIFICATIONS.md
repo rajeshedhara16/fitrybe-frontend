@@ -72,12 +72,24 @@ applies itself as soon as that file exists.
 
 ### 3. iOS
 
+Building iOS needs no Mac: Codemagic builds from this repository. The one step
+that normally happens in Xcode — registering the plist with the target — has
+already been done to `ios/Runner.xcodeproj/project.pbxproj` by hand, and
+`test/push_contract_test.dart` fails if it is ever undone.
+
+Fitrybe is built against **iOS 15.0**, which is what `firebase_core` and
+`firebase_messaging` require. Below that, `pod install` fails before anything
+is compiled. The floor is set in two places that must agree — `platform :ios`
+in `ios/Podfile` and `IPHONEOS_DEPLOYMENT_TARGET` in the Xcode project — and a
+test fails if they drift apart.
+
 1. **Add app → iOS**, bundle id **`com.fitrybe.fitrybe`**.
-2. Download `GoogleService-Info.plist` and add it to the Xcode project — open
-   `ios/Runner.xcworkspace`, drag the file into the `Runner` group, and tick
-   *Copy items if needed* and the *Runner* target. Dropping it in the folder
-   without adding it to the target is the usual mistake; the app then starts
-   and push silently never works.
+2. Download `GoogleService-Info.plist` and put it at
+   `ios/Runner/GoogleService-Info.plist`, then commit it. It is already
+   registered in the Xcode project's Resources build phase, so nothing further
+   is needed — but if you ever regenerate the project, check that registration
+   survived. Having the file in the folder without it being in the build phase
+   is the usual mistake; the app then starts and push silently never works.
 3. In the **Apple Developer** portal, on the App ID for `com.fitrybe.fitrybe`,
    enable the **Push Notifications** capability. Without it the
    `aps-environment` entitlement is rejected at signing time.
@@ -91,6 +103,23 @@ applies itself as soon as that file exists.
 Step 5 is the one that is easy to forget. Without it, iOS registers happily,
 the server reports a successful send, and no notification ever appears — the
 single most confusing failure in this whole feature.
+
+Use the `.p8` **authentication key**, not an older `.p12` certificate. One key
+covers both the sandbox APNs that a debug build uses and the production APNs
+that TestFlight and the App Store use. A certificate is tied to one of them,
+which is how push works on a device plugged into a laptop and then goes quiet
+the moment it reaches TestFlight.
+
+Enabling the Push Notifications capability in step 3 invalidates any existing
+provisioning profile, because a profile records the capabilities an app uses.
+Regenerate or re-fetch it in Codemagic afterwards, or the build fails at
+signing with a profile mismatch that says nothing about push.
+
+Once a build is on TestFlight, check `npm run verify:push` shows the iOS
+device **before** judging whether notifications arrive. A device that
+registered means the app and Firebase are fine and any silence is APNs; a
+device that did not means the problem is in the app. That one look splits the
+search in half.
 
 ### 4. The server's credentials
 

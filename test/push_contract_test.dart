@@ -147,6 +147,39 @@ void main() {
       );
     });
 
+    test('iOS is built against a version Firebase supports', () {
+      // firebase_core and firebase_messaging both declare iOS 15.0. Below it,
+      // `pod install` fails outright — before a line is compiled, on a build
+      // machine, with a message about specs rather than about Firebase. The
+      // Xcode project and the Podfile have to agree, or which one wins
+      // depends on how the build was invoked.
+      const required = 15.0;
+
+      final project = File('ios/Runner.xcodeproj/project.pbxproj').readAsStringSync();
+      final targets = RegExp(r'IPHONEOS_DEPLOYMENT_TARGET = ([0-9.]+);')
+          .allMatches(project)
+          .map((m) => double.parse(m.group(1)!))
+          .toList();
+
+      expect(targets, isNotEmpty,
+          reason: 'no deployment target found in the Xcode project');
+      expect(targets.toSet(), hasLength(1),
+          reason: 'build configurations disagree on the deployment target: $targets');
+      expect(targets.first, greaterThanOrEqualTo(required),
+          reason: 'iOS ${targets.first} is below the $required Firebase needs');
+
+      final podfile = File('ios/Podfile');
+      expect(podfile.existsSync(), isTrue,
+          reason: 'ios/Podfile is missing, so the platform is left to inference');
+
+      final platform = RegExp(r"^\s*platform :ios, '([0-9.]+)'", multiLine: true)
+          .firstMatch(podfile.readAsStringSync());
+      expect(platform, isNotNull,
+          reason: 'the Podfile does not state a platform');
+      expect(double.parse(platform!.group(1)!), targets.first,
+          reason: 'the Podfile and the Xcode project disagree');
+    });
+
     test('builds without Firebase credentials', () {
       // A checkout with no google-services.json has to still build, or nobody
       // can work on Fitrybe without being handed Firebase first. The Google
