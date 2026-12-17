@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -178,6 +179,29 @@ void main() {
           reason: 'the Podfile does not state a platform');
       expect(double.parse(platform!.group(1)!), targets.first,
           reason: 'the Podfile and the Xcode project disagree');
+    });
+
+    test('every iOS plugin can be installed the way the app installs them', () {
+      // With Swift Package Manager off, a plugin that has dropped its podspec
+      // passes everything on this side and then fails on the build machine.
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      if (!pubspec.contains('enable-swift-package-manager: false')) return;
+
+      final resolved = jsonDecode(
+        File('.flutter-plugins-dependencies').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final plugins = ((resolved['plugins'] as Map)['ios'] as List)
+          .cast<Map<String, dynamic>>()
+          .where((p) => p['native_build'] != false);
+
+      final missing = [
+        for (final plugin in plugins)
+          if (!['ios', 'darwin'].any((dir) =>
+              File('${plugin['path']}$dir/${plugin['name']}.podspec').existsSync()))
+            plugin['name'],
+      ];
+      expect(missing, isEmpty,
+          reason: 'these plugins no longer support CocoaPods: $missing');
     });
 
     test('builds without Firebase credentials', () {

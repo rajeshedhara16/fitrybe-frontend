@@ -83,6 +83,11 @@ is compiled. The floor is set in two places that must agree — `platform :ios`
 in `ios/Podfile` and `IPHONEOS_DEPLOYMENT_TARGET` in the Xcode project — and a
 test fails if they drift apart.
 
+iOS plugins are installed with **CocoaPods**. Swift Package Manager is switched
+off in `pubspec.yaml`, because under it this Firebase and this Google Sign-In
+need versions of `gtm-session-fetcher` that cannot coexist. The comment there
+says what has to be upgraded before it can be switched back on.
+
 1. **Add app → iOS**, bundle id **`com.fitrybe.fitrybe`**.
 2. Download `GoogleService-Info.plist` and put it at
    `ios/Runner/GoogleService-Info.plist`, then commit it. It is already

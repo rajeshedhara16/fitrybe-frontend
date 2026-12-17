@@ -55,7 +55,8 @@ dependencies:
   firebase_core: ^5.1.0
   firebase_messaging: ^17.0.1
   flutter_local_notifications: ^22.3.3
-  app_settings: ^9.0.1
+  # 7.x is the last line that still supports CocoaPods; see `config` below.
+  app_settings: ^7.0.0
 
 dev_dependencies:
   flutter_test:
@@ -73,6 +74,14 @@ dev_dependencies:
 
 # The following section is specific to Flutter packages.
 flutter:
+
+  # iOS plugins come from CocoaPods, not Swift Package Manager. Under SPM,
+  # firebase_messaging 17 and google_sign_in_ios before 6.4 need versions of
+  # gtm-session-fetcher that cannot coexist, and the build stops there. To go
+  # back: move to Flutter 3.47 or later, google_sign_in_ios 6.4 or later and the
+  # newest app_settings, then delete this.
+  config:
+    enable-swift-package-manager: false
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in
