@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'api_client.dart';
 import 'auth_service.dart';
+import 'chat_unread_service.dart';
 import 'push_service.dart';
 import 'socket_service.dart';
 import 'units.dart';
@@ -69,6 +70,7 @@ class SessionService {
     // request to forget this phone. Otherwise the next person to sign in here
     // keeps receiving the last one's invitations.
     await PushService().stop();
+    ChatUnreadService().reset();
     await AuthService().logout();
     userNotifier.value = null;
   }

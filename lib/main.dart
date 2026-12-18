@@ -20,7 +20,7 @@ class FitrybeApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'fitrybe',
+      title: 'Fitrybe',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme,
       // Held globally so a tapped notification can open a screen without a

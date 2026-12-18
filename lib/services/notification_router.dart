@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'package:google_fonts/google_fonts.dart';
+
 import '../screens/chat_detail_screen.dart';
+import '../screens/clique_live_activity_screen.dart';
 import '../screens/messaging_screen.dart';
 import '../screens/post_detail_screen.dart';
 import '../screens/trybe_detail_screen.dart';
@@ -114,6 +117,72 @@ class NotificationRouter {
     // Everything unrecognised, and every invite, lands on the list — which is
     // never wrong, only less specific.
     AppNavigator.goToTab(AppNavigator.notificationsTab);
+  }
+
+  /// Runs [then] once there is a navigator, holding it until the app is up
+  /// when a notification launched it.
+  static void _whenReady(void Function(BuildContext context) then) {
+    void attempt([int tries = 0]) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final context = AppNavigator.context;
+        if (context != null) {
+          then(context);
+        } else if (tries < 20) {
+          // Launched from a notification: the first screens are still
+          // coming up. Checked again on the next frames for a short while.
+          attempt(tries + 1);
+        }
+      });
+    }
+
+    attempt();
+  }
+
+  /// Opens a Clique lobby, after its invitation was accepted from a
+  /// notification. The screen loads the session itself; the name and kind are
+  /// only there so its header is right while it does.
+  static void openCliqueLobby(String sessionId) {
+    _whenReady((context) async {
+      final session = await ApiService.getClique(sessionId);
+      if (!context.mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => CliqueLiveActivityScreen(
+            sessionId: sessionId,
+            activityName: '${session?['title'] ?? 'Clique'}',
+            activityType: '${session?['activityType'] ?? 'Run'}',
+            isUpcoming: '${session?['status'] ?? ''}'.toUpperCase() == 'UPCOMING',
+          ),
+        ),
+      );
+    });
+  }
+
+  /// Opens a Trybe, after its invitation was accepted from a notification.
+  static void openTrybe(String trybeId) {
+    _whenReady((context) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => TrybeDetailScreen(trybeId: trybeId, title: '')),
+      );
+    });
+  }
+
+  /// A short line confirming what a notification button did, or why it
+  /// did not.
+  static void showMessage(String message) {
+    _whenReady((context) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF1F1F22),
+          content: Text(
+            message,
+            style: GoogleFonts.hankenGrotesk(color: Colors.white70),
+          ),
+        ),
+      );
+    });
   }
 
   /// Opens a chat thread. The push carries only the conversation id, so the

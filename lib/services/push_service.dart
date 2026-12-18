@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
-import 'dart:ui' show Color;
+import 'dart:ui' show Color, DartPluginRegistrant;
 
 import 'package:app_settings/app_settings.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -10,7 +10,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import 'api_client.dart';
 import 'api_service.dart';
+import 'chat_unread_service.dart';
+import 'notification_actions.dart';
 import 'notification_router.dart';
 import 'notification_service.dart';
 
@@ -18,12 +21,148 @@ import 'notification_service.dart';
 ///
 /// Must be a top-level function marked as an entry point: it runs in its own
 /// isolate, started by the platform, where none of the app's state exists.
-/// Nothing needs doing here — every push the server sends carries a
-/// notification payload, so Android and iOS put it on the screen themselves —
-/// but `firebase_messaging` will not deliver data-only messages at all unless
-/// a handler is registered, so this is what keeps that door open.
+///
+/// Most pushes carry a notification payload, which Android and iOS put on the
+/// screen themselves. The exception is a push with buttons on Android: Android
+/// cannot add buttons to a notification it draws from a push, so the server
+/// sends those as data only, and they are drawn here.
 @pragma('vm:entry-point')
-Future<void> _onBackgroundMessage(RemoteMessage message) async {}
+Future<void> _onBackgroundMessage(RemoteMessage message) async {
+  if (defaultTargetPlatform != TargetPlatform.android) return;
+  final data = Map<String, dynamic>.from(message.data);
+  if ('${data['category'] ?? ''}'.isEmpty) return;
+  try {
+    DartPluginRegistrant.ensureInitialized();
+    final plugin = FlutterLocalNotificationsPlugin();
+    await plugin.initialize(
+      settings: PushService.initializationSettings,
+      onDidReceiveBackgroundNotificationResponse: notificationActionInBackground,
+    );
+    await plugin
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(PushService.channel);
+    await drawPush(
+      plugin,
+      title: data['title'] as String?,
+      body: data['body'] as String?,
+      data: data,
+      collapseKey: message.collapseKey,
+    );
+  } catch (e) {
+    debugPrint('PushService: could not draw a background push: $e');
+  }
+}
+
+/// A notification button pressed on Android without opening the app —
+/// Decline, Mark as read, Follow back, Like, or a reply typed into the
+/// notification itself.
+///
+/// Runs in a background isolate the notifications plugin starts, so it signs
+/// in from the stored tokens and does nothing but call the API. If that fails,
+/// it says so in a notification of its own, because a reply that silently
+/// went nowhere is worse than one that never offered to send.
+@pragma('vm:entry-point')
+Future<void> notificationActionInBackground(NotificationResponse response) async {
+  final actionId = response.actionId;
+  if (actionId == null || !NotificationActions.all.contains(actionId)) return;
+  final data = _decodePayload(response.payload);
+  if (data == null) return;
+
+  try {
+    DartPluginRegistrant.ensureInitialized();
+    await ApiClient().init();
+    if (!ApiClient().isAuthenticated) return;
+
+    final outcome = await NotificationActions.perform(actionId, data, input: response.input);
+    if (outcome.ok || outcome.message == null) return;
+
+    final plugin = FlutterLocalNotificationsPlugin();
+    await plugin.initialize(settings: PushService.initializationSettings);
+    await drawPush(
+      plugin,
+      title: 'Fitrybe',
+      body: outcome.message,
+      // Tapping it opens what the failed button was about.
+      data: {...data, 'category': ''},
+    );
+  } catch (e) {
+    debugPrint('PushService: background action $actionId failed: $e');
+  }
+}
+
+Map<String, dynamic>? _decodePayload(String? payload) {
+  if (payload == null || payload.isEmpty) return null;
+  try {
+    final decoded = jsonDecode(payload);
+    return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// A notification id that is the same in every isolate for the same input,
+/// so a chat's notifications replace one another wherever they were drawn.
+/// `String.hashCode` is not promised to be stable, so this is FNV-1a.
+int _stableId(String key) {
+  var hash = 0x811c9dc5;
+  for (final unit in key.codeUnits) {
+    hash ^= unit;
+    hash = (hash * 0x01000193) & 0x7fffffff;
+  }
+  return hash % 100000;
+}
+
+/// Puts one notification on screen, with the buttons its category has.
+///
+/// Shared by the app and the background isolate, so a notification looks and
+/// behaves the same whether it arrived with Fitrybe open or closed.
+Future<void> drawPush(
+  FlutterLocalNotificationsPlugin plugin, {
+  String? title,
+  String? body,
+  required Map<String, dynamic> data,
+  String? collapseKey,
+  int? id,
+}) async {
+  if (body == null || body.isEmpty) return;
+  final category = '${data['category'] ?? ''}';
+  // A collapsing notification keeps one id, so a busy chat replaces its own
+  // banner instead of stacking thirty of them up.
+  final key = collapseKey != null && collapseKey.isNotEmpty
+      ? collapseKey
+      : '${data['notificationId'] ?? ''}';
+  final notificationId = id ??
+      (key.isNotEmpty
+          ? _stableId(key)
+          : 100000 + DateTime.now().millisecondsSinceEpoch % 100000);
+
+  await plugin.show(
+    id: notificationId,
+    title: title,
+    body: body,
+    payload: jsonEncode(data),
+    notificationDetails: NotificationDetails(
+      android: AndroidNotificationDetails(
+        PushService.channelId,
+        PushService.channel.name,
+        channelDescription: PushService.channel.description,
+        importance: Importance.high,
+        priority: Priority.high,
+        icon: 'ic_notification',
+        color: const Color(0xFFFF5722),
+        tag: collapseKey,
+        actions: NotificationActions.androidActions(category),
+      ),
+      iOS: DarwinNotificationDetails(
+        presentAlert: true,
+        presentBadge: true,
+        presentSound: true,
+        threadIdentifier: collapseKey,
+        categoryIdentifier: category.isEmpty ? null : category,
+      ),
+    ),
+  );
+}
 
 /// Push notifications: registering this phone, and what happens when one
 /// arrives or is tapped.
@@ -82,12 +221,27 @@ class PushService {
     'SYSTEM': null,
   };
 
-  static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
+  static const AndroidNotificationChannel channel = AndroidNotificationChannel(
     channelId,
     'Fitrybe',
     description: 'Invitations, messages, kudos and comments.',
     importance: Importance.high,
   );
+
+  /// How the notifications plugin is set up, the same in the app and in a
+  /// background isolate. On iOS this is also where the button categories are
+  /// registered, which has to happen before a push using them arrives.
+  static InitializationSettings get initializationSettings => InitializationSettings(
+        android: const AndroidInitializationSettings('ic_notification'),
+        iOS: DarwinInitializationSettings(
+          // Permission is asked for through FirebaseMessaging instead, so
+          // the athlete sees one prompt rather than two.
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+          notificationCategories: NotificationActions.darwinCategories(),
+        ),
+      );
 
   final FlutterLocalNotificationsPlugin _local = FlutterLocalNotificationsPlugin();
 
@@ -114,10 +268,6 @@ class PushService {
   /// for instance. Set by the screen that is open.
   String? _suppressed;
 
-  /// Ids for the notifications we draw ourselves. Starts above the range a
-  /// collapsed notification uses so the two cannot land on each other.
-  int _nextId = 1;
-
   /// Starts push for the signed-in athlete: permission, token, listeners.
   ///
   /// Safe to call more than once — the second call only refreshes the token,
@@ -138,6 +288,19 @@ class PushService {
       // Read before anything else can consume it.
       final initial = await FirebaseMessaging.instance.getInitialMessage();
       if (initial != null) _onOpenedFromPush(initial);
+
+      // Or one the app drew itself — every notification with buttons on
+      // Android — which Firebase knows nothing about. Its tap, or the button
+      // that opened the app, only arrives this way.
+      try {
+        final launch = await _local.getNotificationAppLaunchDetails();
+        final response = launch?.notificationResponse;
+        if ((launch?.didNotificationLaunchApp ?? false) && response != null) {
+          _onLocalNotificationTapped(response);
+        }
+      } catch (e) {
+        debugPrint('PushService: could not read launch notification: $e');
+      }
 
       // Subscribed before `register()` is ever called, which the Firebase
       // documentation is explicit about: the id is delivered on this stream
@@ -274,22 +437,14 @@ class PushService {
   Future<void> _initialiseDisplay() async {
     try {
       await _local.initialize(
-        settings: const InitializationSettings(
-          android: AndroidInitializationSettings('ic_notification'),
-          iOS: DarwinInitializationSettings(
-            // Permission is asked for through FirebaseMessaging instead, so
-            // the athlete sees one prompt rather than two.
-            requestAlertPermission: false,
-            requestBadgePermission: false,
-            requestSoundPermission: false,
-          ),
-        ),
+        settings: initializationSettings,
         onDidReceiveNotificationResponse: _onLocalNotificationTapped,
+        onDidReceiveBackgroundNotificationResponse: notificationActionInBackground,
       );
 
       await _local
           .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-          ?.createNotificationChannel(_channel);
+          ?.createNotificationChannel(channel);
 
       await FirebaseMessaging.instance.setForegroundNotificationPresentationOptions(
         alert: false,
@@ -361,18 +516,20 @@ class PushService {
     // writes no notification row, so it has nothing to refresh.
     if (type != 'MESSAGE') {
       NotificationService().refresh().catchError((_) {});
+    } else {
+      // The same for the messages badge, which the socket normally keeps.
+      ChatUnreadService().refresh().catchError((_) {});
     }
 
     if (_suppressed != null && _suppressed == '$type:$entityId') return;
 
+    // A push with buttons arrives on Android as data, carrying its own title
+    // and body; everything else as a notification.
     final notification = message.notification;
-    if (notification == null) return;
-    _show(
-      title: notification.title,
-      body: notification.body,
-      data: data,
-      collapseKey: message.collapseKey,
-    );
+    final title = notification?.title ?? data['title'] as String?;
+    final body = notification?.body ?? data['body'] as String?;
+    if (body == null) return;
+    _show(title: title, body: body, data: data, collapseKey: message.collapseKey);
   }
 
   Future<void> _show({
@@ -381,38 +538,8 @@ class PushService {
     required Map<String, dynamic> data,
     String? collapseKey,
   }) async {
-    if (body == null || body.isEmpty) return;
     try {
-      // A collapsing notification keeps one id, so a busy chat replaces its
-      // own banner instead of stacking thirty of them up.
-      final id = collapseKey != null && collapseKey.isNotEmpty
-          ? collapseKey.hashCode.abs() % 100000
-          : 100000 + (_nextId++ % 100000);
-
-      await _local.show(
-        id: id,
-        title: title,
-        body: body,
-        payload: jsonEncode(data),
-        notificationDetails: NotificationDetails(
-          android: AndroidNotificationDetails(
-            channelId,
-            _channel.name,
-            channelDescription: _channel.description,
-            importance: Importance.high,
-            priority: Priority.high,
-            icon: 'ic_notification',
-            color: const Color(0xFFFF5722),
-            tag: collapseKey,
-          ),
-          iOS: DarwinNotificationDetails(
-            presentAlert: true,
-            presentBadge: true,
-            presentSound: true,
-            threadIdentifier: collapseKey,
-          ),
-        ),
-      );
+      await drawPush(_local, title: title, body: body, data: data, collapseKey: collapseKey);
     } catch (e) {
       debugPrint('PushService: could not show notification: $e');
     }
@@ -423,21 +550,76 @@ class PushService {
   /// A push tapped while the app was in the background or closed. The payload
   /// comes straight from the server.
   void _onOpenedFromPush(RemoteMessage message) {
-    NotificationRouter.open(Map<String, dynamic>.from(message.data));
+    final data = Map<String, dynamic>.from(message.data);
+    // On iOS a button on the notification arrives here too, by opening the
+    // app: Firebase reports which one. A plain tap reports iOS's own default
+    // action, which is not one of ours.
+    final actionId = message.actionIdentifier;
+    if (actionId != null && NotificationActions.all.contains(actionId)) {
+      _handleAction(actionId, data);
+      return;
+    }
+    NotificationRouter.open(data);
   }
 
   /// One of the notifications we drew ourselves, tapped. The payload is the
   /// same data map, carried through as JSON.
   void _onLocalNotificationTapped(NotificationResponse response) {
-    final payload = response.payload;
-    if (payload == null || payload.isEmpty) return;
-    try {
-      final decoded = jsonDecode(payload);
-      if (decoded is Map) {
-        NotificationRouter.open(Map<String, dynamic>.from(decoded));
-      }
-    } catch (e) {
-      debugPrint('PushService: unreadable notification payload: $e');
+    final data = _decodePayload(response.payload);
+    if (data == null) return;
+    final actionId = response.actionId;
+    if (actionId != null && NotificationActions.all.contains(actionId)) {
+      _handleAction(actionId, data, input: response.input);
+      return;
     }
+    NotificationRouter.open(data);
+  }
+
+  /// A notification button pressed with the app open, or that opened it:
+  /// Accept on Android, and every button on iOS.
+  Future<void> _handleAction(
+    String actionId,
+    Map<String, dynamic> data, {
+    String? input,
+  }) async {
+    final type = '${data['type'] ?? ''}'.toUpperCase();
+    final entityId = '${data['entityId'] ?? ''}';
+
+    // Reply with nothing typed — always the case on iOS, which keeps the text
+    // of a push it drew to itself — opens the conversation or the comment,
+    // ready to answer.
+    if (actionId == NotificationActions.reply && (input == null || input.trim().isEmpty)) {
+      NotificationRouter.open(data);
+      return;
+    }
+
+    final outcome = await NotificationActions.perform(actionId, data, input: input);
+
+    // Whatever the button changed, the badges and the list catch up with it.
+    NotificationService().refresh().catchError((_) {});
+    NotificationService().revision.value++;
+    if (type == 'MESSAGE') ChatUnreadService().refresh().catchError((_) {});
+
+    if (!outcome.ok) {
+      NotificationRouter.showMessage(
+        outcome.message ?? 'That did not work. Check your connection.',
+      );
+      return;
+    }
+
+    // Accepting an invitation takes you to what you accepted.
+    if (actionId == NotificationActions.accept && entityId.isNotEmpty) {
+      if (type == 'CLIQUE_INVITE') {
+        NotificationRouter.openCliqueLobby(entityId);
+        return;
+      }
+      if (type == 'TRYBE_INVITE') {
+        NotificationRouter.openTrybe(entityId);
+        return;
+      }
+    }
+
+    final message = outcome.message;
+    if (message != null) NotificationRouter.showMessage(message);
   }
 }

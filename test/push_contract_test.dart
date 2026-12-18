@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fitrybe/services/app_navigator.dart';
 import 'package:fitrybe/services/push_service.dart';
+import 'package:fitrybe/services/notification_actions.dart';
 
 /// Push notifications depend on several strings being identical in places that
 /// never see each other: the app, the Android manifest, and the backend. None
@@ -297,6 +298,67 @@ void main() {
                 'a switch anyone can see');
       }
     }, skip: hasBackend ? null : 'fitrybe-backend is not checked out beside this');
+  });
+
+  group('notification buttons', () {
+    final backend = File('../fitrybe-backend/src/services/push.js');
+    final hasBackend = backend.existsSync();
+    const noBackend = 'fitrybe-backend is not checked out beside this';
+
+    test('the app and the server name the same categories', () {
+      // A category the server sends that the app never registered shows no
+      // buttons on iOS, and draws none on Android.
+      final block = RegExp(r'const ACTION_CATEGORIES = \{(.*?)\};', dotAll: true)
+          .firstMatch(backend.readAsStringSync());
+      expect(block, isNotNull, reason: 'ACTION_CATEGORIES not found in push.js');
+      final server = {
+        for (final m in RegExp(r"(\w+):\s*'(\w+)'").allMatches(block!.group(1)!))
+          m.group(1)!: m.group(2)!,
+      };
+      expect(server, NotificationActions.categoryByType);
+    }, skip: hasBackend ? null : noBackend);
+
+    test('every category has buttons on both platforms', () {
+      final darwin = {
+        for (final c in NotificationActions.darwinCategories()) c.identifier: c,
+      };
+      for (final category in NotificationActions.categoryByType.values) {
+        expect(NotificationActions.androidActions(category), isNotEmpty,
+            reason: '$category has no Android buttons');
+        expect(darwin[category]?.actions, isNotEmpty,
+            reason: '$category is not registered on iOS');
+      }
+    });
+
+    test('every button is one the app knows how to carry out', () {
+      final ids = {
+        for (final category in NotificationActions.categoryByType.values)
+          ...NotificationActions.androidActions(category).map((a) => a.id),
+        for (final c in NotificationActions.darwinCategories())
+          ...c.actions.map((a) => a.identifier),
+      };
+      expect(NotificationActions.all.containsAll(ids), isTrue,
+          reason: 'a button would be shown that nothing handles');
+    });
+
+    test('on Android, only Accept opens the app', () {
+      // Accepting lands you in what you accepted. Everything else is done
+      // from the notification, which is what a button there is for.
+      for (final category in NotificationActions.categoryByType.values) {
+        for (final action in NotificationActions.androidActions(category)) {
+          expect(action.showsUserInterface, action.id == NotificationActions.accept,
+              reason: '${action.id} in $category');
+        }
+      }
+    });
+
+    test('the Android manifest declares the receiver buttons need', () {
+      // Without it the buttons are drawn but pressing one does nothing.
+      expect(
+        File('android/app/src/main/AndroidManifest.xml').readAsStringSync(),
+        contains('com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver'),
+      );
+    });
   });
 
   group('asking for a tab', () {

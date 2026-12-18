@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'auth_screens.dart';
+import '../widgets/fitrybe_background.dart';
 import 'health_permission_screen.dart';
 import '../models/trybe_activity_options.dart';
 import '../services/api_service.dart';

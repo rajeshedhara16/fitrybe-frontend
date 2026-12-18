@@ -99,21 +99,26 @@ says what has to be upgraded before it can be switched back on.
    enable the **Push Notifications** capability. Without it the
    `aps-environment` entitlement is rejected at signing time.
 4. Create an **APNs authentication key**: Certificates, Identifiers & Profiles
-   → Keys → **+** → tick *Apple Push Notifications service* → download the
+   → Keys → **+** → tick *Apple Push Notifications service* → configure it as
+   **Sandbox & Production**, **Team scoped (All topics)** → download the
    `.p8`. Note the **Key ID** and your **Team ID**.
 5. Back in Firebase: **Project settings → Cloud Messaging → Apple app
    configuration → APNs Authentication Key → Upload**, and give it the `.p8`,
-   the Key ID and the Team ID.
+   the Key ID and the Team ID. Upload it to **both** rows, development and
+   production.
 
 Step 5 is the one that is easy to forget. Without it, iOS registers happily,
 the server reports a successful send, and no notification ever appears — the
 single most confusing failure in this whole feature.
 
-Use the `.p8` **authentication key**, not an older `.p12` certificate. One key
-covers both the sandbox APNs that a debug build uses and the production APNs
-that TestFlight and the App Store use. A certificate is tied to one of them,
-which is how push works on a device plugged into a laptop and then goes quiet
-the moment it reaches TestFlight.
+Use the `.p8` **authentication key**, not an older `.p12` certificate. Choose
+**Sandbox & Production** when creating it: a debug build uses sandbox APNs, and
+TestFlight and the App Store use production. A key limited to Sandbox, or a
+certificate (tied to one environment), works on a device plugged into a laptop
+and goes quiet the moment the app reaches TestFlight. The environment cannot be
+changed after the key is made; a wrong one means making a new key. This is what
+first broke iOS push on TestFlight: the key was Sandbox only, and every send
+failed with `messaging/third-party-auth-error`.
 
 Enabling the Push Notifications capability in step 3 invalidates any existing
 provisioning profile, because a profile records the capabilities an app uses.
@@ -210,6 +215,7 @@ announcing.
 | What you see | Almost always |
 | --- | --- |
 | Android fine, iOS silent, sends "succeed" | The APNs key is not uploaded to Firebase (step 5 above) |
+| `send failed (messaging/third-party-auth-error)` on iOS | Apple refused the key: limited to Sandbox, wrong Key ID or Team ID, or revoked. Fix the key in Firebase; no rebuild needed |
 | Nothing anywhere, server logs say push is off | `FIREBASE_*` not set, or the private key's `\n` not escaped — `verify:push` names which |
 | `BUILD FAILED … google-services` | `google-services.json` is in the wrong folder; it goes in `android/app/` |
 | iOS build fails at signing | Push Notifications not enabled on the App ID in the Apple portal |

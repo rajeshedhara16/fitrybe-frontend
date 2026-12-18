@@ -96,6 +96,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
 
     setState(() => _messages.add(_normalize(payload)));
     _scrollToBottom();
+    // Seen as it arrives, so it is not counted as unread after the chat is
+    // closed. The server then tells the badge to update.
+    ApiService.markConversationRead(widget.chatId);
   }
 
   void _onMessageDeleted(dynamic data) {

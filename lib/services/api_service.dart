@@ -892,6 +892,19 @@ class ApiService {
     await _client.post('/chat/conversations/$conversationId/read');
   }
 
+  /// How many conversations have messages this athlete has not read, for the
+  /// badge on the messages icon. Null when it could not be found out, so a
+  /// failed request leaves the badge as it was rather than clearing it.
+  static Future<int?> getUnreadConversationCount() async {
+    try {
+      final res = await _client.get('/chat/unread');
+      if (res.statusCode >= 300) return null;
+      return (_decodeMap(res)['unreadConversations'] as num?)?.toInt();
+    } catch (_) {
+      return null;
+    }
+  }
+
   // ── 8. NOTIFICATIONS ───────────────────────────────────────────────────────
 
   static Future<Map<String, dynamic>> getNotifications(

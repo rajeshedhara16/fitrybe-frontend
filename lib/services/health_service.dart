@@ -87,11 +87,20 @@ class HealthService {
     ),
   );
 
+  /// Distance is stored differently on each platform. Health Connect keeps
+  /// one distance record for everything, while Apple Health splits it by how
+  /// you moved and has no equivalent of Health Connect's. Asking iOS for the
+  /// Android type fails the whole read, steps and calories included.
+  static List<HealthDataType> get _distanceTypes =>
+      defaultTargetPlatform == TargetPlatform.iOS
+          ? const [HealthDataType.DISTANCE_WALKING_RUNNING, HealthDataType.DISTANCE_CYCLING]
+          : const [HealthDataType.DISTANCE_DELTA];
+
   final List<HealthDataType> _types = [
     HealthDataType.STEPS,
     HealthDataType.ACTIVE_ENERGY_BURNED,
     HealthDataType.HEART_RATE,
-    HealthDataType.DISTANCE_DELTA,
+    ..._distanceTypes,
     HealthDataType.WORKOUT,
   ];
 
@@ -271,7 +280,7 @@ class HealthService {
               } else if (point.type == HealthDataType.ACTIVE_ENERGY_BURNED) {
                 final val = (point.value as NumericHealthValue).numericValue;
                 calories += val.round();
-              } else if (point.type == HealthDataType.DISTANCE_DELTA) {
+              } else if (_distanceTypes.contains(point.type)) {
                 final val = (point.value as NumericHealthValue).numericValue;
                 distanceKm += val / 1000.0;
               } else if (point.type == HealthDataType.HEART_RATE) {
@@ -304,7 +313,7 @@ class HealthService {
               } else if (point.type == HealthDataType.ACTIVE_ENERGY_BURNED) {
                 final val = (point.value as NumericHealthValue).numericValue;
                 wCalories += val.round();
-              } else if (point.type == HealthDataType.DISTANCE_DELTA) {
+              } else if (_distanceTypes.contains(point.type)) {
                 final val = (point.value as NumericHealthValue).numericValue;
                 wDistanceKm += val / 1000.0;
               } else if (point.type == HealthDataType.WORKOUT) {

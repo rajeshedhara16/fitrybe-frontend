@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'subscription_screen.dart';
 import 'customize_goal_screen.dart';
+import '../services/feature_flags.dart';
 import '../services/api_service.dart';
 import '../widgets/activity_heatmap.dart';
 import '../services/goal_progress.dart';
@@ -136,8 +137,9 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
           _buildAIInsights(),
           const SizedBox(height: 24),
 
-          // Section 8: Locked Premium Overlay
-          _buildLockedAdvancedAnalytics(),
+          // Section 8: Locked Premium Overlay. Its numbers are placeholders
+          // behind a blur, so it only shows while there is something to buy.
+          if (FeatureFlags.paywall) _buildLockedAdvancedAnalytics(),
           const SizedBox(height: 40),
         ],
       ),
@@ -1350,7 +1352,7 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Log your runs, workouts, or rides in FitRybe to see your activity breakdown here.',
+                        'Log your runs, workouts, or rides in Fitrybe to see your activity breakdown here.',
                         style: GoogleFonts.hankenGrotesk(
                           color: Colors.white54,
                           fontSize: 12,

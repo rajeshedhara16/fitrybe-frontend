@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -20,6 +22,21 @@ if (googleServicesConfig.exists()) {
         "google-services.json not found in android/app — building without push " +
             "notifications. See PUSH_NOTIFICATIONS.md to set it up."
     )
+}
+
+// Release signing.
+//
+// The upload key's location and passwords live in android/key.properties,
+// which is git-ignored along with *.jks, so nothing secret is ever committed.
+// See android/key.properties.example for the format and how to make the key.
+// Without the file a release build is signed with the debug key so that
+// `flutter run --release` still works on a dev machine, but Google Play
+// refuses anything signed that way, and the build says so.
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+val hasReleaseKey = keystorePropertiesFile.exists()
+if (hasReleaseKey) {
+    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
 
 android {
@@ -51,11 +68,35 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                fun required(key: String): String =
+                    keystoreProperties.getProperty(key)?.takeIf { it.isNotBlank() }
+                        ?: throw GradleException("android/key.properties is missing \"$key\".")
+
+                // Relative paths are read from the android/ folder; an
+                // absolute path keeps the key outside the project entirely.
+                storeFile = rootProject.file(required("storeFile"))
+                storePassword = required("storePassword")
+                keyAlias = required("keyAlias")
+                keyPassword = required("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("release")
+            } else {
+                logger.warn(
+                    "android/key.properties not found: this release build is signed " +
+                        "with the DEBUG key and Google Play will reject it. " +
+                        "See android/key.properties.example."
+                )
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

@@ -11,6 +11,7 @@ import 'account_security_screen.dart';
 import 'delete_account_screen.dart';
 import 'edit_profile_screen.dart';
 import 'welcome_screen.dart';
+import '../services/feature_flags.dart';
 import '../services/session_service.dart';
 import '../services/units.dart';
 import '../widgets/user_avatar.dart';
@@ -62,9 +63,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 24),
 
               // Pro Membership Banner
-              _buildProBanner(),
-
-              const SizedBox(height: 24),
+              if (FeatureFlags.paywall) ...[
+                _buildProBanner(),
+                const SizedBox(height: 24),
+              ],
 
               // Section 1: Account
               _buildSectionHeader('ACCOUNT'),

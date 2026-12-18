@@ -1,6 +1,6 @@
 {
-    "name": "fitrybe",
-    "short_name": "fitrybe",
+    "name": "Fitrybe",
+    "short_name": "Fitrybe",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

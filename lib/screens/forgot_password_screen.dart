@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -6,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'auth_screens.dart';
 import '../services/api_service.dart';
 import '../services/session_service.dart';
+import '../widgets/auth_form.dart';
 
 /// Resetting a forgotten password with a code emailed to the account address.
 class ForgotPasswordScreen extends StatefulWidget {
@@ -34,8 +34,6 @@ class ForgotPasswordScreen extends StatefulWidget {
 enum _Stage { email, code }
 
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
-  static const Color _accent = Color(0xFFFF5722);
-
   final _emailFormKey = GlobalKey<FormState>();
   final _codeFormKey = GlobalKey<FormState>();
 
@@ -44,10 +42,13 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _passwordController = TextEditingController();
   final _confirmController = TextEditingController();
 
+  final _emailFocus = FocusNode();
+  final _codeFocus = FocusNode();
+  final _passwordFocus = FocusNode();
+  final _confirmFocus = FocusNode();
+
   _Stage _stage = _Stage.email;
   bool _isLoading = false;
-  bool _obscurePassword = true;
-  bool _obscureConfirmPassword = true;
   String _sentMessage = '';
 
   @override
@@ -62,14 +63,44 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     _codeController.dispose();
     _passwordController.dispose();
     _confirmController.dispose();
+    _emailFocus.dispose();
+    _codeFocus.dispose();
+    _passwordFocus.dispose();
+    _confirmFocus.dispose();
     super.dispose();
   }
 
   String get _email => _emailController.text.trim();
 
-  Future<void> _requestCode() async {
-    if (!(_emailFormKey.currentState?.validate() ?? false)) return;
+  String? _validateCode(String? value) => (value?.trim().length ?? 0) != 6
+      ? 'Enter the 6-digit code from your email'
+      : null;
 
+  String? _validatePassword(String? value) {
+    if (value == null || value.isEmpty) return 'Please enter a new password';
+    if (value.length < 6) return 'Password must be at least 6 characters';
+    return null;
+  }
+
+  String? _validateConfirmation(String? value) =>
+      value != _passwordController.text ? 'Passwords do not match' : null;
+
+  void _goBack() {
+    if (_stage == _Stage.code && !_isLoading) {
+      setState(() => _stage = _Stage.email);
+      return;
+    }
+    Navigator.pop(context);
+  }
+
+  Future<void> _requestCode() async {
+    if (_isLoading) return;
+    if (!(_emailFormKey.currentState?.validate() ?? false)) {
+      _emailFocus.requestFocus();
+      return;
+    }
+
+    FocusManager.instance.primaryFocus?.unfocus();
     HapticFeedback.lightImpact();
     setState(() => _isLoading = true);
     try {
@@ -88,8 +119,19 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 
   Future<void> _submitNewPassword() async {
-    if (!(_codeFormKey.currentState?.validate() ?? false)) return;
+    if (_isLoading) return;
+    if (!(_codeFormKey.currentState?.validate() ?? false)) {
+      if (_validateCode(_codeController.text) != null) {
+        _codeFocus.requestFocus();
+      } else if (_validatePassword(_passwordController.text) != null) {
+        _passwordFocus.requestFocus();
+      } else {
+        _confirmFocus.requestFocus();
+      }
+      return;
+    }
 
+    FocusManager.instance.primaryFocus?.unfocus();
     HapticFeedback.lightImpact();
     setState(() => _isLoading = true);
     try {
@@ -116,168 +158,41 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   Widget build(BuildContext context) {
     final onCodeStage = _stage == _Stage.code;
     final isFirstPassword = widget.isSettingFirstPassword;
-    final isKeyboardOpen = MediaQuery.of(context).viewInsets.bottom > 0;
 
-    return Scaffold(
-      backgroundColor: Colors.black,
-      extendBodyBehindAppBar: true,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white),
-          onPressed: () {
-            if (onCodeStage && !_isLoading) {
-              setState(() => _stage = _Stage.email);
-              return;
-            }
-            Navigator.pop(context);
-          },
-        ),
+    final String eyebrow, title, titleAccent, subtitle;
+    if (onCodeStage) {
+      eyebrow = 'SECURITY CODE';
+      title = 'VERIFY ';
+      titleAccent = 'CODE';
+      subtitle = _sentMessage.isNotEmpty
+          ? _sentMessage
+          : 'We sent a 6-digit verification code to $_email. Enter it below along with your new password.';
+    } else if (isFirstPassword) {
+      eyebrow = 'ACCOUNT SECURITY';
+      title = 'SET A ';
+      titleAccent = 'PASSWORD';
+      subtitle =
+          "You sign in with a connected account, so you don't have a password yet. Adding one gives you a second way in. We'll email you a code to confirm it's you.";
+    } else {
+      eyebrow = 'ACCOUNT RECOVERY';
+      title = 'FORGOT ';
+      titleAccent = 'PASSWORD?';
+      subtitle =
+          "Don't worry! Enter your registered email address and we'll send you a code to reset your password.";
+    }
+
+    return AuthFormLayout(
+      eyebrow: eyebrow,
+      title: title,
+      titleAccent: titleAccent,
+      subtitle: subtitle,
+      onBack: _goBack,
+      form: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 300),
+        child: onCodeStage ? _buildCodeStage() : _buildEmailStage(),
       ),
-      body: Stack(
-        children: [
-          const Positioned.fill(child: FitrybeBackground()),
-          SafeArea(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                return SingleChildScrollView(
-                  physics: isKeyboardOpen
-                      ? const ClampingScrollPhysics()
-                      : const NeverScrollableScrollPhysics(),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                    child: IntrinsicHeight(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 22.0, vertical: 8.0),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const SizedBox(height: 4),
-                            Text(
-                              onCodeStage
-                                  ? 'SECURITY CODE'
-                                  : (isFirstPassword
-                                      ? 'ACCOUNT SECURITY'
-                                      : 'ACCOUNT RECOVERY'),
-                              style: GoogleFonts.anybody(
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
-                                color: _accent,
-                                letterSpacing: 1.0,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            RichText(
-                              text: TextSpan(
-                                style: GoogleFonts.anybody(
-                                  fontSize: 38,
-                                  fontWeight: FontWeight.bold,
-                                  letterSpacing: -0.5,
-                                  height: 1.1,
-                                ),
-                                children: onCodeStage
-                                    ? const [
-                                        TextSpan(
-                                          text: 'VERIFY ',
-                                          style: TextStyle(color: Colors.white),
-                                        ),
-                                        TextSpan(
-                                          text: 'CODE',
-                                          style: TextStyle(color: _accent),
-                                        ),
-                                      ]
-                                    : (isFirstPassword
-                                        ? const [
-                                            TextSpan(
-                                              text: 'SET A ',
-                                              style: TextStyle(
-                                                  color: Colors.white),
-                                            ),
-                                            TextSpan(
-                                              text: 'PASSWORD',
-                                              style: TextStyle(color: _accent),
-                                            ),
-                                          ]
-                                        : const [
-                                            TextSpan(
-                                              text: 'FORGOT ',
-                                              style: TextStyle(
-                                                  color: Colors.white),
-                                            ),
-                                            TextSpan(
-                                              text: 'PASSWORD?',
-                                              style: TextStyle(color: _accent),
-                                            ),
-                                          ]),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              onCodeStage
-                                  ? (_sentMessage.isNotEmpty
-                                      ? _sentMessage
-                                      : 'We sent a 6-digit verification code to $_email. Enter it below along with your new password.')
-                                  : (isFirstPassword
-                                      ? 'You sign in with a connected account, so you don\'t have a password yet. Adding one gives you a second way in. We\'ll email you a code to confirm it\'s you.'
-                                      : 'Don\'t worry! Enter your registered email address and we\'ll send you a code to reset your password.'),
-                              style: GoogleFonts.hankenGrotesk(
-                                color: const Color(0xFFA0A0A0),
-                                fontSize: 14.5,
-                                height: 1.35,
-                              ),
-                            ),
-
-                            const Spacer(flex: 1),
-
-                            // Glassmorphism Container Card (Identical to Login Screen)
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(26),
-                              child: BackdropFilter(
-                                filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: [
-                                        Colors.white.withValues(alpha: 0.12),
-                                        const Color(0xFF14141A).withValues(alpha: 0.45),
-                                      ],
-                                    ),
-                                    borderRadius: BorderRadius.circular(26),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(alpha: 0.45),
-                                        blurRadius: 30,
-                                        offset: const Offset(0, 12),
-                                      ),
-                                    ],
-                                  ),
-                                  child: AnimatedSwitcher(
-                                    duration: const Duration(milliseconds: 300),
-                                    child: onCodeStage
-                                        ? _buildCodeStage()
-                                        : _buildEmailStage(),
-                                  ),
-                                ),
-                              ),
-                            ),
-
-                            const Spacer(flex: 1),
-                            const SizedBox(height: 16),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
+      // Under the form so it never takes room from the fields and button.
+      alternatives: onCodeStage ? _resendLink() : null,
     );
   }
 
@@ -289,42 +204,24 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Email Label & Input
-          Text(
-            'Email',
-            style: GoogleFonts.hankenGrotesk(
-              color: const Color(0xFFE2E2E2),
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 8),
-          TextFormField(
+          AuthField(
+            label: 'Email',
+            hint: 'Enter your email',
+            icon: Icons.mail_rounded,
             controller: _emailController,
+            focusNode: _emailFocus,
+            onSubmit: _requestCode,
             keyboardType: TextInputType.emailAddress,
-            autocorrect: false,
-            textInputAction: TextInputAction.done,
-            onFieldSubmitted: (_) {
-              if (!_isLoading) _requestCode();
-            },
-            style: GoogleFonts.hankenGrotesk(color: Colors.white),
-            decoration: buildAuthInputDecoration(
-              hintText: 'Enter your email',
-              prefixIcon: Icons.mail_rounded,
-            ),
-            validator: (value) {
-              final email = value?.trim() ?? '';
-              if (email.isEmpty) return 'Please enter your email';
-              if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(email)) {
-                return 'Please enter a valid email address';
-              }
-              return null;
-            },
+            autofillHints: const [AutofillHints.email],
+            validator: validateEmail,
           ),
           const SizedBox(height: 20),
-          _primaryButton(
-            widget.isSettingFirstPassword ? 'Send Code' : 'Send Reset Code',
-            _requestCode,
+          AuthPrimaryButton(
+            label: widget.isSettingFirstPassword
+                ? 'Send Code'
+                : 'Send Reset Code',
+            isLoading: _isLoading,
+            onPressed: _requestCode,
           ),
         ],
       ),
@@ -339,18 +236,13 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Code Label & Input
-          Text(
-            '6-digit Code',
-            style: GoogleFonts.hankenGrotesk(
-              color: const Color(0xFFE2E2E2),
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 8),
-          TextFormField(
+          AuthField(
+            label: '6-digit Code',
+            hint: 'Enter 6-digit code',
+            icon: Icons.pin_rounded,
             controller: _codeController,
+            focusNode: _codeFocus,
+            next: _passwordFocus,
             keyboardType: TextInputType.number,
             maxLength: 6,
             autofillHints: const [AutofillHints.oneTimeCode],
@@ -361,161 +253,70 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
               fontWeight: FontWeight.w600,
               letterSpacing: 3,
             ),
-            decoration: buildAuthInputDecoration(
-              hintText: 'Enter 6-digit code',
-              prefixIcon: Icons.pin_rounded,
-            ).copyWith(counterText: ''),
-            validator: (value) {
-              if ((value?.trim().length ?? 0) != 6) {
-                return 'Enter the 6-digit code from your email';
-              }
-              return null;
-            },
-          ),
-          const SizedBox(height: 16),
-
-          // New Password Label & Input
-          Text(
-            'New Password',
-            style: GoogleFonts.hankenGrotesk(
-              color: const Color(0xFFE2E2E2),
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 8),
-          TextFormField(
-            controller: _passwordController,
-            obscureText: _obscurePassword,
-            style: GoogleFonts.hankenGrotesk(color: Colors.white),
-            decoration: buildAuthInputDecoration(
-              hintText: 'Enter new password',
-              prefixIcon: Icons.lock_rounded,
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscurePassword ? Icons.visibility_off : Icons.visibility,
-                  color: const Color(0xFFA0A0A0),
-                ),
-                onPressed: () =>
-                    setState(() => _obscurePassword = !_obscurePassword),
-              ),
-            ),
-            validator: (value) {
-              if (value == null || value.isEmpty) {
-                return 'Please enter a new password';
-              }
-              if (value.length < 6) {
-                return 'Password must be at least 6 characters';
-              }
-              return null;
-            },
-          ),
-          const SizedBox(height: 16),
-
-          // Confirm Password Label & Input
-          Text(
-            'Confirm Password',
-            style: GoogleFonts.hankenGrotesk(
-              color: const Color(0xFFE2E2E2),
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 8),
-          TextFormField(
-            controller: _confirmController,
-            obscureText: _obscureConfirmPassword,
-            style: GoogleFonts.hankenGrotesk(color: Colors.white),
-            textInputAction: TextInputAction.done,
-            onFieldSubmitted: (_) {
-              if (!_isLoading) _submitNewPassword();
-            },
-            decoration: buildAuthInputDecoration(
-              hintText: 'Confirm new password',
-              prefixIcon: Icons.lock_outline_rounded,
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscureConfirmPassword ? Icons.visibility_off : Icons.visibility,
-                  color: const Color(0xFFA0A0A0),
-                ),
-                onPressed: () => setState(
-                    () => _obscureConfirmPassword = !_obscureConfirmPassword),
-              ),
-            ),
-            validator: (value) {
-              if (value != _passwordController.text) {
-                return 'Passwords do not match';
-              }
-              return null;
-            },
-          ),
-          const SizedBox(height: 20),
-
-          // Primary Reset Password Button
-          _primaryButton(
-            widget.isSettingFirstPassword
-                ? 'Set Password'
-                : 'Reset Password',
-            _submitNewPassword,
+            validator: _validateCode,
           ),
           const SizedBox(height: 10),
-
-          // Resend Code Link
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: _isLoading
-                  ? null
-                  : () {
-                      HapticFeedback.selectionClick();
-                      setState(() {
-                        _stage = _Stage.email;
-                        _codeController.clear();
-                      });
-                    },
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: Text(
-                'Didn\'t receive code? Resend',
-                style: GoogleFonts.hankenGrotesk(
-                  color: const Color(0xFFFF5722),
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13.5,
-                ),
-              ),
-            ),
+          AuthField(
+            label: 'New Password',
+            hint: 'At least 6 characters',
+            icon: Icons.lock_rounded,
+            controller: _passwordController,
+            focusNode: _passwordFocus,
+            next: _confirmFocus,
+            isPassword: true,
+            autofillHints: const [AutofillHints.newPassword],
+            validator: _validatePassword,
+          ),
+          const SizedBox(height: 10),
+          AuthField(
+            label: 'Confirm Password',
+            hint: 'Enter it again',
+            icon: Icons.lock_rounded,
+            controller: _confirmController,
+            focusNode: _confirmFocus,
+            onSubmit: _submitNewPassword,
+            isPassword: true,
+            autofillHints: const [AutofillHints.newPassword],
+            validator: _validateConfirmation,
+          ),
+          const SizedBox(height: 14),
+          AuthPrimaryButton(
+            label: widget.isSettingFirstPassword
+                ? 'Set Password'
+                : 'Reset Password',
+            isLoading: _isLoading,
+            onPressed: _submitNewPassword,
           ),
         ],
       ),
     );
   }
 
-  Widget _primaryButton(String label, VoidCallback onPressed) {
-    return ElevatedButton(
-      onPressed: _isLoading ? null : onPressed,
-      style: ElevatedButton.styleFrom(
-        backgroundColor: const Color(0xFFFF5722),
-        foregroundColor: Colors.white,
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        shape: const StadiumBorder(),
+  Widget _resendLink() {
+    return Align(
+      alignment: Alignment.centerRight,
+      child: TextButton(
+        onPressed: _isLoading
+            ? null
+            : () {
+                HapticFeedback.selectionClick();
+                setState(() {
+                  _stage = _Stage.email;
+                  _codeController.clear();
+                });
+              },
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+        ),
+        child: Text(
+          "Didn't receive code? Resend",
+          style: GoogleFonts.hankenGrotesk(
+            color: const Color(0xFFFF5722),
+            fontWeight: FontWeight.w600,
+            fontSize: 13.5,
+          ),
+        ),
       ),
-      child: _isLoading
-          ? const SizedBox(
-              width: 22,
-              height: 22,
-              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
-            )
-          : Text(
-              label,
-              style: GoogleFonts.hankenGrotesk(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-              ),
-            ),
     );
   }
 }

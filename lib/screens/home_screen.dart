@@ -7,6 +7,8 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'activity_analytics_tab.dart';
 import 'record_screen.dart';
 import 'trybes_tab.dart';
+import '../services/clique_highlight.dart';
+import '../services/chat_unread_service.dart';
 import 'clique_tab.dart';
 import 'profile_tab.dart';
 import 'notifications_tab.dart';
@@ -89,7 +91,9 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Map<String, dynamic>> _backendPosts = [];
   List<Map<String, dynamic>> _suggestedUsers = [];
   Map<String, dynamic> _analytics = const {};
-  List<Map<String, dynamic>> _liveSessions = [];
+  /// The single Clique session the home card shows, or null for the
+  /// "Start a Clique" prompt. See [CliqueHighlight] for how it is chosen.
+  Map<String, dynamic>? _highlightedClique;
   bool _isFeedLoading = true;
   String? _feedError;
 
@@ -103,8 +107,12 @@ class _HomeScreenState extends State<HomeScreen> {
     socket.connect();
     socket.on('clique:lobby_updated', _onLobbyChanged);
     socket.on('clique:started', _onLobbyChanged);
+    // A session finishing or expiring takes it off the home card.
+    socket.on('clique:status_updated', _onLobbyChanged);
     // Seeds the notifications badge and keeps it live while the app is open.
     NotificationService().start();
+    // And the messages badge, kept live the same way.
+    ChatUnreadService().start();
     // Registers this phone for push and picks up a notification that was
     // tapped to launch the app, which arrives before any screen exists.
     PushService().start().then((_) => NotificationRouter.flushPending());
@@ -139,11 +147,14 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final sessions = await ApiService.getCliques();
       if (!mounted) return;
+      final live = LiveSession();
       setState(() {
-        _liveSessions = sessions.where((s) {
-          final st = '${s['status']}'.toUpperCase();
-          return st == 'LIVE' || st == 'UPCOMING';
-        }).toList();
+        _highlightedClique = CliqueHighlight.pick(
+          sessions,
+          myUserId: SessionService().userId,
+          recordingSessionId:
+              live.isActive && live.mode == LiveMode.clique ? live.sessionId : null,
+        );
       });
     } catch (_) {}
   }
@@ -173,7 +184,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _loadLiveSessions();
       _loadAnalytics();
     } catch (e) {
-      debugPrint('FitRybe feed load error: $e');
+      debugPrint('Fitrybe feed load error: $e');
       if (!mounted) return;
       setState(() {
         _isFeedLoading = false;
@@ -438,16 +449,17 @@ class _HomeScreenState extends State<HomeScreen> {
                           const SizedBox(width: 16),
                         ],
                         GestureDetector(
-                          onTap: () {
+                          onTap: () async {
                             HapticFeedback.lightImpact();
-                            Navigator.push(
+                            await Navigator.push(
                               context,
                               MaterialPageRoute(
                                 builder: (context) => const MessagingScreen(),
                               ),
                             );
+                            ChatUnreadService().refresh();
                           },
-                          child: SvgPicture.string(
+                          child: _withUnreadBadge(SvgPicture.string(
                             '''<svg xmlns="http://www.w3.org/2000/svg" width="120" height="88" viewBox="0 0 120 88">
                               <defs>
                                 <mask id="cutout">
@@ -466,7 +478,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               Colors.white70,
                               BlendMode.srcIn,
                             ),
-                          ),
+                          )),
                         ),
                         const SizedBox(width: 16),
                         GestureDetector(
@@ -1205,10 +1217,7 @@ class _HomeScreenState extends State<HomeScreen> {
           _buildWeeklySlide(health, activities),
           _buildDailySlide(health, activities),
           _buildStreakSlide(activities),
-          if (_liveSessions.isNotEmpty)
-            ..._liveSessions.take(2).map((s) => _buildLiveOrChallengeSlide(s))
-          else
-            _buildLiveOrChallengeSlide(null),
+          _buildLiveOrChallengeSlide(_highlightedClique),
         ];
 
         return Container(
@@ -1623,13 +1632,60 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// The messages icon with the number of unread conversations on it.
+  Widget _withUnreadBadge(Widget icon) {
+    return ValueListenableBuilder<int>(
+      valueListenable: ChatUnreadService().unreadConversations,
+      builder: (context, count, child) => Stack(
+        clipBehavior: Clip.none,
+        children: [
+          child!,
+          if (count > 0)
+            Positioned(
+              top: -6,
+              right: -8,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                constraints: const BoxConstraints(minWidth: 17),
+                decoration: BoxDecoration(
+                  color: _accent,
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: const Color(0xFF131316), width: 1.5),
+                ),
+                child: Text(
+                  count > 99 ? '99+' : '$count',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.hankenGrotesk(
+                    color: Colors.white,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.bold,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+      child: icon,
+    );
+  }
+
   Widget _buildLiveOrChallengeSlide(Map<String, dynamic>? liveSession) {
     if (liveSession != null) {
       final title = '${liveSession['title'] ?? 'Group Workout'}';
       final type = '${liveSession['activityType'] ?? 'Running'}';
       final isLive = '${liveSession['status']}'.toUpperCase() == 'LIVE';
-      final participants =
-          (liveSession['participants'] as List?)?.length ?? 0;
+      // People who actually joined, not everyone invited. Older payloads
+      // without counts fall back to the roster length.
+      final counts = liveSession['counts'];
+      final participants = (counts is Map ? counts['joinedCount'] as num? : null)
+              ?.toInt() ??
+          (liveSession['participants'] as List?)?.length ??
+          0;
+      final live = LiveSession();
+      final isRecordingThis = live.isActive &&
+          live.mode == LiveMode.clique &&
+          live.sessionId == '${liveSession['id']}';
 
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1774,7 +1830,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     minimumSize: const Size(60, 32),
                   ),
                   child: Text(
-                    isLive ? 'Join Live' : 'View Lobby',
+                    isRecordingThis
+                        ? 'Open'
+                        : isLive
+                            ? 'Join Live'
+                            : 'View Lobby',
                     style: GoogleFonts.hankenGrotesk(
                       fontSize: 11,
                       fontWeight: FontWeight.bold,

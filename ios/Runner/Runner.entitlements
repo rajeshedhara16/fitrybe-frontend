@@ -16,5 +16,14 @@
 	     the entitlement is rejected at signing time. -->
 	<key>aps-environment</key>
 	<string>development</string>
+	<!-- Apple Health: reading steps, calories, heart rate, distance and
+	     workouts. Health access is asked for at runtime, but iOS refuses to
+	     even show the prompt unless the app is signed with this. The App ID
+	     in the Apple Developer portal must have HealthKit enabled too.
+	     The empty access list means no clinical (health records) data. -->
+	<key>com.apple.developer.healthkit</key>
+	<true/>
+	<key>com.apple.developer.healthkit.access</key>
+	<array/>
 </dict>
 </plist>

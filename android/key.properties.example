@@ -1,0 +1,23 @@
+# Release signing for Google Play.
+#
+# Copy this file to android/key.properties (git-ignored) and fill it in.
+# Never commit key.properties or the .jks file.
+#
+# Making the upload key, once (keytool comes with Android Studio's JDK):
+#
+#   keytool -genkey -v -keystore C:\Users\<you>\keys\fitrybe-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+#
+# It asks for a password (use the same one for storePassword and keyPassword
+# below) and your name and organisation, which end up in the certificate.
+#
+# Back up the .jks file and both passwords somewhere safe, such as a password
+# manager. With Play App Signing (the default for new apps) Google holds the
+# real signing key and this is only the upload key, so a lost one can be
+# reset through Play Console support, but that takes days.
+
+# Absolute path, or relative to the android/ folder. Keeping it outside the
+# project means it can't be committed by accident.
+storeFile=C:/Users/<you>/keys/fitrybe-upload.jks
+storePassword=
+keyAlias=upload
+keyPassword=

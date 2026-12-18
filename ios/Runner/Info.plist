@@ -17,7 +17,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>fitrybe</string>
+	<string>Fitrybe</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -69,17 +69,15 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSHealthShareUsageDescription</key>
-	<string>fitrybe needs access to read your health metrics to show step counts and active energy metrics.</string>
-	<key>NSHealthUpdateUsageDescription</key>
-	<string>fitrybe needs access to write fitness data to track and log your workout sessions.</string>
+	<string>Fitrybe reads your steps, active energy, heart rate, distance and workouts from Apple Health to show your activity and import workouts from your watch.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>fitrybe needs access to your photo library so you can add photos to your posts.</string>
+	<string>Fitrybe needs access to your photo library so you can add photos to your posts.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>fitrybe needs camera access so you can take photos for your posts.</string>
+	<string>Fitrybe needs camera access so you can take photos for your posts.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>fitrybe uses your location to record the distance and route of your workouts, and to tag posts.</string>
+	<string>Fitrybe uses your location to record the distance and route of your workouts, and to tag posts.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>fitrybe keeps recording your route while the app is in the background so a workout is not cut short when your screen locks.</string>
+	<string>Fitrybe keeps recording your route while the app is in the background so a workout is not cut short when your screen locks.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>

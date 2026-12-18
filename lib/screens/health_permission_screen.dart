@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'auth_screens.dart'; // for FitrybeBackground
+import '../widgets/fitrybe_background.dart';
 import 'home_screen.dart';
 import '../services/api_client.dart';
 import '../services/health_service.dart';
@@ -218,7 +218,7 @@ class _HealthPermissionScreenState extends State<HealthPermissionScreen> {
                       const SizedBox(height: 14),
                       // Paragraph description
                       Text(
-                        'Health breathes life into fitrybe, enabling you to get personalized Activity Path, log workouts, receive fitness and well-being summaries - all while being guided towards a healthier you.',
+                        'Health breathes life into Fitrybe, enabling you to get personalized Activity Path, log workouts, receive fitness and well-being summaries - all while being guided towards a healthier you.',
                         style: GoogleFonts.hankenGrotesk(
                           color: const Color(0xFFA0A0A0),
                           fontSize: 14.5,

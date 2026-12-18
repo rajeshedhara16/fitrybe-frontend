@@ -7,6 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'subscription_screen.dart';
+import '../services/feature_flags.dart';
 import '../services/api_service.dart';
 import '../services/units.dart';
 import '../services/achievement_service.dart';
@@ -30,7 +31,8 @@ class _RecordMapScreenState extends State<RecordMapScreen>
   final Color _surfaceHigh = const Color(0xFF242429);
 
   // ── Subscription Gating ─────────────────────────────────────────────────────
-  bool _isSubscribed = true; // Toggleable for testing free vs premium map
+  // The map is free while there is no Pro to buy.
+  bool _isSubscribed = !FeatureFlags.paywall;
 
   // ── Bottom Sheet Minimized State ────────────────────────────────────────────
   bool _isSheetMinimized = false;

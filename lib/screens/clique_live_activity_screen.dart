@@ -11,6 +11,7 @@ import '../services/achievement_service.dart';
 import '../services/live_session.dart';
 import '../widgets/state_views.dart';
 import '../widgets/user_avatar.dart';
+import 'create_post_screen.dart';
 
 class CliqueLiveActivityScreen extends StatefulWidget {
   static const routeName = '/CliqueLiveActivityScreen';
@@ -85,6 +86,14 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
   /// What their leg measured, held for the ended view until the server's own
   /// figures come back.
   LiveSessionSummary? _mySummary;
+
+  /// The saved workout, as the server returned it. Kept so the athlete can
+  /// share it afterwards with its real distance and pace attached.
+  Map<String, dynamic>? _savedActivity;
+
+  /// They have already shared this one, so the button says so rather than
+  /// inviting a second post about the same workout.
+  bool _hasShared = false;
 
   /// The workout lives in [LiveSession], not in this screen. That is what lets
   /// an athlete walk back to the feed and return without the clock resetting
@@ -299,6 +308,25 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
       if (_isRecording) {
         _finishAndSaveActivity();
       }
+    } else if (status == 'CANCELLED') {
+      // The server clears away a lobby that never started, some hours after
+      // it was due. A workout cannot be under way in one, but if one somehow
+      // is, it is saved rather than lost.
+      if (_isRecording) {
+        _finishAndSaveActivity();
+        return;
+      }
+      final messenger = ScaffoldMessenger.of(context);
+      if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.of(context).pop();
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: _cardBg,
+          content: Text(
+            'This Clique expired because it never started.',
+            style: GoogleFonts.hankenGrotesk(color: Colors.white70),
+          ),
+        ),
+      );
     }
   }
 
@@ -621,38 +649,103 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
     if (mounted) setState(() {});
   }
 
-  /// The button shown once nothing is being recorded any more.
+  /// Shown once nothing is being recorded any more: the activity's status,
+  /// and the offer to share the workout that came out of it.
   Widget _buildEndedButton() {
     if (!_isEnded) return const SizedBox.shrink();
-    return SizedBox(
-      width: double.infinity,
-      height: 56,
-      child: ElevatedButton(
-        onPressed: null,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: _surfaceHigh,
-          disabledBackgroundColor: _surfaceHigh,
-          elevation: 0,
-          shape: const StadiumBorder(),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.check_circle_rounded, color: Colors.white54, size: 20),
-            const SizedBox(width: 8),
-            Text(
-              'ACTIVITY ENDED',
-              style: GoogleFonts.hankenGrotesk(
-                color: Colors.white54,
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.5,
-              ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: double.infinity,
+          height: 56,
+          child: ElevatedButton(
+            onPressed: null,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _surfaceHigh,
+              disabledBackgroundColor: _surfaceHigh,
+              elevation: 0,
+              shape: const StadiumBorder(),
             ),
-          ],
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.check_circle_rounded, color: Colors.white54, size: 20),
+                const SizedBox(width: 8),
+                Text(
+                  'ACTIVITY ENDED',
+                  style: GoogleFonts.hankenGrotesk(
+                    color: Colors.white54,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-      ),
+        // Only once there is a saved workout to attach. A failed save leaves
+        // nothing to post about, so the offer is not made.
+        if (_savedActivity != null) ...[
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: _hasShared
+                ? OutlinedButton.icon(
+                    onPressed: null,
+                    icon: const Icon(Icons.check_rounded, size: 18, color: Colors.white38),
+                    label: Text(
+                      'SHARED TO FEED',
+                      style: GoogleFonts.hankenGrotesk(
+                        color: Colors.white38,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+                      shape: const StadiumBorder(),
+                    ),
+                  )
+                : OutlinedButton.icon(
+                    onPressed: _shareFinished,
+                    icon: Icon(Icons.ios_share_rounded, size: 18, color: _accent),
+                    label: Text(
+                      'SHARE THIS ACTIVITY',
+                      style: GoogleFonts.hankenGrotesk(
+                        color: _accent,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: _accent.withValues(alpha: 0.6)),
+                      shape: const StadiumBorder(),
+                    ),
+                  ),
+          ),
+        ],
+      ],
     );
+  }
+
+  /// Opens the composer with this workout attached, so the post carries its
+  /// real distance and pace rather than a sentence about them.
+  Future<void> _shareFinished() async {
+    final activity = _savedActivity;
+    if (activity == null) return;
+    HapticFeedback.mediumImpact();
+
+    final posted = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => CreatePostScreen(activity: activity)),
+    );
+    if (!mounted) return;
+    if (posted == true) setState(() => _hasShared = true);
   }
 
   /// Ends this athlete's leg, saves it, and leaves them here looking at what
@@ -679,13 +772,11 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
     final km = metres / 1000;
     final route = summary?.route ?? const <Map<String, double>>[];
 
-    final formattedTime = _formatElapsedTime(seconds);
-    final statsString =
-        "Distance: ${km.toStringAsFixed(2)} KM, Duration: $formattedTime, Calories: $calories KCAL.";
     if (mounted) setState(() {});
 
     try {
-      // Save the workout itself, then share it to the feed.
+      // Save the workout. Posting it is a separate, deliberate choice -
+      // finishing a run is not the same as wanting to tell everyone about it.
       final activity = await ApiService.logActivity({
         'title': _selectedActivityName,
         'type': _selectedActivityType,
@@ -698,13 +789,7 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
         // recorder's history while it still counts towards stats and goals.
         'cliqueSessionId': ?widget.sessionId,
       });
-
-      await ApiService.createPost(
-        caption:
-            "Just completed a $_selectedActivityType ($_selectedActivityName) workout with my Clique! $statsString",
-        type: 'Activity',
-        activityId: activity?['id'] as String?,
-      );
+      if (mounted) setState(() => _savedActivity = activity);
 
       // Settles this athlete's row on the squad leaderboard. The server
       // closes the session itself once nobody is left running.
@@ -725,7 +810,7 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
         SnackBar(
           backgroundColor: _accent,
           content: Text(
-            '$_selectedActivityName saved. Here is how it went.',
+            '$_selectedActivityName saved. Share it if you want to.',
             style: GoogleFonts.hankenGrotesk(
               color: Colors.white,
               fontWeight: FontWeight.bold,
