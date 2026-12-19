@@ -1,3 +1,4 @@
+import '../models/activity_kinds.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -61,13 +62,52 @@ class _CreateCliqueActivityScreenState
   /// converted to kilometres on the way to the server.
   List<String> get _goalUnits => [Units.distanceUnit, 'min', 'kcal'];
 
+  /// Whether the chosen activity is measured in distance. A distance goal is
+  /// only offered when it is: five kilometres of yoga can never be reached.
+  bool get _activityTracksDistance => ActivityKinds.tracksDistance(
+      _activityTypes[_selectedActivityType]['label'] as String);
+
+  /// Picks an activity, moving a distance goal to a time goal when the new
+  /// activity covers no ground.
+  void _selectActivity(int index) {
+    _selectedActivityType = index;
+    if (!_activityTracksDistance && _selectedGoalType == 0) {
+      _selectedGoalType = 1;
+      _goalController.text = '30';
+    }
+  }
+
   /// Athletes chosen to invite when the session is created.
   final List<Map<String, dynamic>> _selectedMembers = [];
+
+  /// The people this athlete follows, who can be invited. Shown right under
+  /// the search bar rather than behind a "See all" sheet.
+  List<Map<String, dynamic>> _friends = [];
+  bool _friendsLoading = true;
+
+  Future<void> _loadFriends() async {
+    final myId = SessionService().userId;
+    if (myId == null) {
+      if (mounted) setState(() => _friendsLoading = false);
+      return;
+    }
+    try {
+      final following = await ApiService.getFollowing(myId);
+      if (!mounted) return;
+      setState(() {
+        _friends = following;
+        _friendsLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _friendsLoading = false);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _goalFocusNode.addListener(_onFocusChange);
+    _loadFriends();
   }
 
   void _onFocusChange() {
@@ -339,24 +379,7 @@ class _CreateCliqueActivityScreenState
                     const SizedBox(height: 28),
 
                     // ── Invite Members ──────────────────────────────
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        _buildLabel('Invite Members'),
-                        GestureDetector(
-                          onTap: _showInviteFriendsSheet,
-                          child: Text(
-                            'See All >',
-                            style: GoogleFonts.hankenGrotesk(
-                              color: _accent,
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                    _buildLabel('Invite Members'),
                     const SizedBox(height: 12),
                     _buildSearchField(),
                     if (_selectedMembers.isNotEmpty) ...[
@@ -373,6 +396,8 @@ class _CreateCliqueActivityScreenState
                       const SizedBox(height: 12),
                       _buildMemberAvatarRow(),
                     ],
+                    const SizedBox(height: 8),
+                    _buildFriendList(),
                   ]),
                 ),
               ),
@@ -445,7 +470,7 @@ class _CreateCliqueActivityScreenState
             return GestureDetector(
               onTap: () {
                 HapticFeedback.selectionClick();
-                setState(() => _selectedActivityType = i);
+                setState(() => _selectActivity(i));
               },
               child: Column(
                 children: [
@@ -700,10 +725,10 @@ class _CreateCliqueActivityScreenState
           final int existingIdx = _activityTypes
               .indexWhere((element) => element['label'] == name);
           if (existingIdx != -1) {
-            _selectedActivityType = existingIdx;
+            _selectActivity(existingIdx);
           } else {
             _activityTypes.add({'label': name, 'icon': icon});
-            _selectedActivityType = _activityTypes.length - 1;
+            _selectActivity(_activityTypes.length - 1);
           }
         });
         Navigator.pop(context);
@@ -720,6 +745,8 @@ class _CreateCliqueActivityScreenState
         ),
         child: Row(
           children: List.generate(_goalTypes.length, (i) {
+            // No distance goal for an activity that covers no ground.
+            if (i == 0 && !_activityTracksDistance) return const SizedBox.shrink();
             final isActive = _selectedGoalType == i;
             return Expanded(
               child: GestureDetector(
@@ -977,9 +1004,10 @@ class _CreateCliqueActivityScreenState
 
   Widget _buildSearchField() => TextField(
         controller: _searchController,
+        onChanged: (_) => setState(() {}),
         style: GoogleFonts.hankenGrotesk(color: Colors.white, fontSize: 15),
         decoration: InputDecoration(
-          hintText: 'Search clique members...',
+          hintText: 'Search friends...',
           hintStyle:
               GoogleFonts.hankenGrotesk(color: Colors.white30, fontSize: 15),
           prefixIcon: const Icon(Icons.search_rounded,
@@ -1046,239 +1074,117 @@ class _CreateCliqueActivityScreenState
                 ),
               );
             }),
-            // Add more button
-            GestureDetector(
-              onTap: _showInviteFriendsSheet,
-              child: Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: _surfaceHighest,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white24, width: 1.5),
-                ),
-                child: const Icon(Icons.add_rounded,
-                    color: Colors.white38, size: 22),
-              ),
-            ),
           ],
         ),
       );
 
-  void _showInviteFriendsSheet() {
-    HapticFeedback.mediumImpact();
-    final TextEditingController friendSearchController =
-        TextEditingController();
-
-    List<Map<String, dynamic>> allFriends = [];
-    bool friendsLoading = true;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            // Load the athletes this user follows the first time the sheet
-            // is laid out.
-            if (friendsLoading) {
-              final myId = SessionService().userId;
-              if (myId == null) {
-                friendsLoading = false;
-              } else {
-                ApiService.getFollowing(myId).then((following) {
-                  allFriends = following;
-                  friendsLoading = false;
-                  setModalState(() {});
-                }).catchError((_) {
-                  friendsLoading = false;
-                  setModalState(() {});
-                });
-              }
-            }
-
-            final String query = friendSearchController.text.toLowerCase();
-            final filteredFriends = allFriends.where((f) {
-              final name =
-                  '${f['firstName'] ?? ''} ${f['lastName'] ?? ''}'.toLowerCase();
-              final location = '${f['location'] ?? ''}'.toLowerCase();
-              return name.contains(query) || location.contains(query);
-            }).toList();
-
-            return Container(
-              height: MediaQuery.of(context).size.height * 0.8,
-              decoration: BoxDecoration(
-                color: const Color(0xFF1B1B1E),
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(32)),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Column(
-                children: [
-                  const SizedBox(height: 12),
-                  Container(
-                    width: 48,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: Colors.white24,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Invite Friends',
-                        style: GoogleFonts.hankenGrotesk(
-                          color: Colors.white,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      GestureDetector(
-                        onTap: () => Navigator.pop(context),
-                        child: Container(
-                          width: 36,
-                          height: 36,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF2C2C30),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(Icons.close,
-                              color: Colors.white70, size: 18),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Container(
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF2A2A2D),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.search, color: Colors.white38, size: 20),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: friendSearchController,
-                            style: GoogleFonts.hankenGrotesk(
-                                color: Colors.white, fontSize: 14),
-                            onChanged: (_) => setModalState(() {}),
-                            decoration: InputDecoration(
-                              hintText: 'Search friends...',
-                              hintStyle: GoogleFonts.hankenGrotesk(
-                                  color: Colors.white38, fontSize: 14),
-                              border: InputBorder.none,
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Expanded(
-                    child: ListView.separated(
-                      physics: const BouncingScrollPhysics(),
-                      itemCount: filteredFriends.length,
-                      separatorBuilder: (_, _) => Divider(
-                          height: 1,
-                          color: Colors.white.withValues(alpha: 0.05)),
-                      itemBuilder: (context, i) {
-                        final friend = filteredFriends[i];
-                        final friendId = friend['id'] as String?;
-                        final rawName =
-                            '${friend['firstName'] ?? ''} ${friend['lastName'] ?? ''}'
-                                .trim();
-                        final friendName =
-                            rawName.isEmpty ? 'Athlete' : rawName;
-                        final friendAvatar =
-                            ApiService.media(friend['avatarUrl'] as String?);
-                        final bool isSelected =
-                            _selectedMembers.any((m) => m['id'] == friendId);
-
-                        return ListTile(
-                          contentPadding:
-                              const EdgeInsets.symmetric(vertical: 4),
-                          leading: UserAvatar(
-                            url: friendAvatar,
-                            fallbackName: friendName,
-                            radius: 22,
-                          ),
-                          title: Text(
-                            friendName,
-                            style: GoogleFonts.hankenGrotesk(
-                              color: Colors.white,
-                              fontSize: 15,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          subtitle: Text(
-                            '${friend['location'] ?? 'Fitrybe athlete'}',
-                            style: GoogleFonts.hankenGrotesk(
-                              color: Colors.white54,
-                              fontSize: 12,
-                            ),
-                          ),
-                          trailing: GestureDetector(
-                            onTap: () {
-                              HapticFeedback.lightImpact();
-                              setState(() {
-                                if (isSelected) {
-                                  _selectedMembers
-                                      .removeWhere((m) => m['id'] == friendId);
-                                } else {
-                                  _selectedMembers.add({
-                                    'id': friendId,
-                                    'name': friendName,
-                                    'avatar': friendAvatar,
-                                  });
-                                }
-                              });
-                              setModalState(() {});
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? _accent.withValues(alpha: 0.2)
-                                    : _surfaceHighest,
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: isSelected
-                                      ? _accent
-                                      : Colors.white.withValues(alpha: 0.08),
-                                ),
-                              ),
-                              child: Text(
-                                isSelected ? 'Selected' : 'Invite',
-                                style: GoogleFonts.hankenGrotesk(
-                                  color: isSelected ? _accent : Colors.white70,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                ],
-              ),
-            );
-          },
+  /// Everyone this athlete follows, filtered by the search bar above it.
+  Widget _buildFriendList() {
+    Widget note(String text) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 20),
+          child: Center(
+            child: Text(
+              text,
+              textAlign: TextAlign.center,
+              style: GoogleFonts.hankenGrotesk(color: Colors.white38, fontSize: 13),
+            ),
+          ),
         );
-      },
+
+    if (_friendsLoading) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 20),
+        child: Center(
+          child: SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2, color: _accent),
+          ),
+        ),
+      );
+    }
+    if (_friends.isEmpty) {
+      return note('Follow people to invite them to a Clique.');
+    }
+
+    final query = _searchController.text.trim().toLowerCase();
+    final matches = _friends.where((f) {
+      if (query.isEmpty) return true;
+      final name = '${f['firstName'] ?? ''} ${f['lastName'] ?? ''}'.toLowerCase();
+      final location = '${f['location'] ?? ''}'.toLowerCase();
+      return name.contains(query) || location.contains(query);
+    }).toList();
+    if (matches.isEmpty) return note('No friends match "${_searchController.text.trim()}".');
+
+    return Column(
+      children: [
+        for (var i = 0; i < matches.length; i++) ...[
+          if (i > 0) Divider(height: 1, color: Colors.white.withValues(alpha: 0.05)),
+          _buildFriendTile(matches[i]),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildFriendTile(Map<String, dynamic> friend) {
+    final friendId = friend['id'] as String?;
+    final rawName = '${friend['firstName'] ?? ''} ${friend['lastName'] ?? ''}'.trim();
+    final friendName = rawName.isEmpty ? 'Athlete' : rawName;
+    final friendAvatar = ApiService.media(friend['avatarUrl'] as String?);
+    final isSelected = _selectedMembers.any((m) => m['id'] == friendId);
+
+    void toggle() {
+      HapticFeedback.lightImpact();
+      setState(() {
+        if (isSelected) {
+          _selectedMembers.removeWhere((m) => m['id'] == friendId);
+        } else {
+          _selectedMembers.add({
+            'id': friendId,
+            'name': friendName,
+            'avatar': friendAvatar,
+          });
+        }
+      });
+    }
+
+    return ListTile(
+      onTap: toggle,
+      contentPadding: const EdgeInsets.symmetric(vertical: 2),
+      leading: UserAvatar(url: friendAvatar, fallbackName: friendName, radius: 22),
+      title: Text(
+        friendName,
+        style: GoogleFonts.hankenGrotesk(
+          color: Colors.white,
+          fontSize: 15,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      subtitle: Text(
+        '${friend['location'] ?? 'Fitrybe athlete'}',
+        style: GoogleFonts.hankenGrotesk(color: Colors.white54, fontSize: 12),
+      ),
+      trailing: GestureDetector(
+        onTap: toggle,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(
+            color: isSelected ? _accent.withValues(alpha: 0.2) : _surfaceHighest,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: isSelected ? _accent : Colors.white.withValues(alpha: 0.08),
+            ),
+          ),
+          child: Text(
+            isSelected ? 'Selected' : 'Invite',
+            style: GoogleFonts.hankenGrotesk(
+              color: isSelected ? _accent : Colors.white70,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      ),
     );
   }
 

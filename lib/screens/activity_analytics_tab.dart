@@ -10,6 +10,10 @@ import '../widgets/activity_heatmap.dart';
 import '../services/goal_progress.dart';
 import '../services/units.dart';
 import '../services/health_service.dart';
+import '../services/activity_events.dart';
+import '../services/health_import.dart';
+import '../services/today_totals.dart';
+import '../models/activity_kinds.dart';
 
 class ActivityAnalyticsTab extends StatefulWidget {
   const ActivityAnalyticsTab({super.key});
@@ -29,24 +33,76 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
   Map<String, dynamic>? _analyticsData;
   Map<String, dynamic>? _goalsData;
 
+  /// True until the first load has answered, one way or the other.
+  bool _loading = true;
+
+  /// Said on screen when a load failed, so zeroes are never mistaken for the
+  /// athlete's real figures.
+  String? _loadError;
+
+  /// Only the latest load may write to the screen: a slow early answer must
+  /// not overwrite a newer one.
+  int _loadSeq = 0;
+
   @override
   void initState() {
     super.initState();
     _fetchBackendAnalytics();
     HealthService().fetchTodayHealthData();
+    // A workout saved, imported or deleted, a Clique finished, a goal edited,
+    // or the app coming back: reload while this tab is on screen.
+    ActivityEvents.changed.addListener(_fetchBackendAnalytics);
   }
 
+  @override
+  void dispose() {
+    ActivityEvents.changed.removeListener(_fetchBackendAnalytics);
+    super.dispose();
+  }
+
+  /// Loads analytics and goals side by side. Each lands on its own, so one
+  /// failing no longer throws the other away, and what was on screen stays
+  /// put when a refresh fails.
   Future<void> _fetchBackendAnalytics() async {
-    try {
-      final analytics = await ApiService.getAnalytics();
-      final goals = await ApiService.getGoals();
-      if (mounted) {
-        setState(() {
-          _analyticsData = analytics;
-          _goalsData = goals;
-        });
+    final seq = ++_loadSeq;
+    Future<Map<String, dynamic>?> attempt(
+        Future<Map<String, dynamic>> Function() load) async {
+      try {
+        return await load();
+      } catch (e) {
+        debugPrint('Activity tab load failed: $e');
+        return null;
       }
-    } catch (_) {}
+    }
+
+    final results = await Future.wait([
+      attempt(() => ApiService.getAnalytics(throwOnError: true)),
+      attempt(() => ApiService.getGoals(throwOnError: true)),
+    ]);
+    if (!mounted || seq != _loadSeq) return;
+    final analytics = results[0];
+    final goals = results[1];
+    setState(() {
+      if (analytics != null) _analyticsData = analytics;
+      if (goals != null) _goalsData = goals;
+      _loading = false;
+      _loadError = analytics != null && goals != null
+          ? null
+          : _analyticsData == null
+              ? 'We could not load your activity.'
+              : 'Some figures could not refresh.';
+    });
+  }
+
+  /// Pull to refresh: today's health figures, any watch workouts waiting,
+  /// then everything from the server.
+  Future<void> _onRefresh() async {
+    HapticFeedback.lightImpact();
+    await Future.wait([
+      HealthService().fetchTodayHealthData(),
+      if (HealthImport().isEnabled) HealthImport().syncNow(),
+    ]);
+    await _fetchBackendAnalytics();
   }
 
   final List<String> _months = [
@@ -88,22 +144,51 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      child: Column(
+    return RefreshIndicator(
+      onRefresh: _onRefresh,
+      color: _accent,
+      backgroundColor: _cardBg,
+      child: SingleChildScrollView(
+        // Always scrollable, so a pull works even when everything fits.
+        physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics()),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: _buildContent(),
+      ),
+    );
+  }
+
+  Widget _buildContent() {
+    return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Header title
-          Text(
-            'Activity Analytics',
-            style: GoogleFonts.hankenGrotesk(
-              color: Colors.white,
-              fontSize: 26,
-              fontWeight: FontWeight.w800,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Activity Analytics',
+                  style: GoogleFonts.hankenGrotesk(
+                    color: Colors.white,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              if (_loading)
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child:
+                      CircularProgressIndicator(strokeWidth: 2, color: _accent),
+                ),
+            ],
           ),
           const SizedBox(height: 16),
+          if (_loadError != null) ...[
+            _buildLoadErrorBanner(),
+            const SizedBox(height: 16),
+          ],
 
           // Summary Metrics Grid
           _buildSummaryGrid(),
@@ -142,9 +227,46 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
           if (FeatureFlags.paywall) _buildLockedAdvancedAnalytics(),
           const SizedBox(height: 40),
         ],
-      ),
     );
   }
+
+  Widget _buildLoadErrorBanner() => Container(
+        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+        decoration: BoxDecoration(
+          color: _cardBg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.cloud_off_rounded, color: Colors.white54, size: 18),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                _loadError!,
+                style: GoogleFonts.hankenGrotesk(
+                  color: Colors.white70,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                setState(() => _loading = true);
+                _fetchBackendAnalytics();
+              },
+              child: Text(
+                'Retry',
+                style: GoogleFonts.hankenGrotesk(
+                  color: _accent,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
 
   Widget _buildSummaryGrid() {
     return ValueListenableBuilder<HealthDataSummary>(
@@ -153,24 +275,18 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
         final summary = _analyticsData?['summary'] as Map<String, dynamic>?;
         final int backendWorkouts = summary?['totalWorkouts'] ?? 0;
 
-        final List<dynamic> allActivities =
-            _analyticsData?['recentActivities'] ?? const [];
-        final now = DateTime.now();
-        final todayActivities = allActivities.where((a) {
-          if (a is! Map) return false;
-          final at = DateTime.tryParse('${a['createdAt'] ?? ''}')?.toLocal();
-          return at != null &&
-              at.year == now.year &&
-              at.month == now.month &&
-              at.day == now.day;
-        }).toList();
-        final int todayWorkouts = health.todayWorkoutsCount > 0
-            ? health.todayWorkoutsCount
-            : todayActivities.length;
+        // The phone's health figures and Fitrybe's own workouts together,
+        // so a run recorded here counts without health access.
+        final today = TodayTotals.combine(
+          health: health,
+          activities:
+              _analyticsData?['recentActivities'] as List<dynamic>? ?? const [],
+        );
+        final int todayWorkouts = today.workouts;
 
-        final String durationStr = health.activeMinutes >= 60
-            ? '${(health.activeMinutes / 60).toStringAsFixed(1)}h'
-            : '${health.activeMinutes}m';
+        final String durationStr = today.activeMinutes >= 60
+            ? '${(today.activeMinutes / 60).toStringAsFixed(1)}h'
+            : '${today.activeMinutes}m';
 
         return GridView.count(
           crossAxisCount: 2,
@@ -183,9 +299,9 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
             _buildSummaryCard('Activities', '$todayWorkouts', ''),
             _buildSummaryCard('Total Workouts', '$backendWorkouts', ''),
             _buildSummaryCard('Active Time', durationStr, ''),
-            _buildSummaryCard('Calories', '${health.calories}', ' kcal'),
+            _buildSummaryCard('Calories', '${today.calories}', ' kcal'),
             _buildSummaryCard('Distance',
-                Units.fromKm(health.distanceKm).toStringAsFixed(1),
+                Units.fromKm(today.distanceKm).toStringAsFixed(1),
                 ' ${Units.distanceUnit}'),
           ],
         );
@@ -1388,7 +1504,9 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
         ),
         const SizedBox(height: 12),
         Column(
-          children: grouped.entries.map((entry) {
+          children: grouped.entries.toList().asMap().entries.map((indexed) {
+            final entry = indexed.value;
+            final bool isLast = indexed.key == grouped.length - 1;
             final String typeName = entry.key;
             final List<dynamic> typeActs = entry.value;
             final int sessionCount = typeActs.length;
@@ -1400,7 +1518,10 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
               totalSecs += (a['duration'] as num?)?.toInt() ?? 0;
             }
 
-            final String distStr = Units.distance(totalMeters, decimals: 1);
+            // No "0.0 km" for yoga or a gym session.
+            final String? distStr = ActivityKinds.tracksDistance(typeName)
+                ? Units.distance(totalMeters, decimals: 1)
+                : null;
 
             final int hours = totalSecs ~/ 3600;
             final int mins = (totalSecs % 3600) ~/ 60;
@@ -1416,17 +1537,44 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
               icon = Icons.fitness_center;
             } else if (lowerType.contains('walk')) {
               icon = Icons.directions_walk;
+            } else if (lowerType.contains('hik')) {
+              icon = Icons.hiking_rounded;
+            } else if (lowerType.contains('swim')) {
+              icon = Icons.pool_rounded;
+            } else if (lowerType.contains('yoga')) {
+              icon = Icons.self_improvement_rounded;
+            } else if (lowerType.contains('basketball')) {
+              icon = Icons.sports_basketball_rounded;
+            } else if (lowerType.contains('football') ||
+                lowerType.contains('soccer')) {
+              icon = Icons.sports_soccer_rounded;
+            } else if (lowerType.contains('tennis')) {
+              icon = Icons.sports_tennis_rounded;
+            } else if (lowerType.contains('box')) {
+              icon = Icons.sports_mma_rounded;
+            } else if (lowerType.contains('row')) {
+              icon = Icons.rowing_rounded;
+            } else if (lowerType.contains('lift')) {
+              icon = Icons.fitness_center;
             }
 
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10.0),
-              child: _buildBreakdownCard(
-                icon,
-                typeName,
-                '$sessionCount ${sessionCount == 1 ? 'Session' : 'Sessions'}',
-                distStr,
-                timeStr,
-              ),
+            // A plain list: rows split by thin lines rather than boxed.
+            return Column(
+              children: [
+                _buildBreakdownCard(
+                  icon,
+                  typeName,
+                  '$sessionCount ${sessionCount == 1 ? 'Session' : 'Sessions'}',
+                  distStr,
+                  timeStr,
+                ),
+                if (!isLast)
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    color: Colors.white.withValues(alpha: 0.07),
+                  ),
+              ],
             );
           }).toList(),
         ),
@@ -1438,16 +1586,11 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
     IconData icon,
     String title,
     String countText,
-    String distText,
+    String? distText,
     String timeText,
   ) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: _cardBg.withValues(alpha: 0.7),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
-      ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 14),
       child: Row(
         children: [
           Container(
@@ -1487,14 +1630,16 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
                 const SizedBox(height: 4),
                 Row(
                   children: [
-                    Text(
-                      distText,
-                      style: GoogleFonts.hankenGrotesk(
-                        color: Colors.white38,
-                        fontSize: 11,
+                    if (distText != null) ...[
+                      Text(
+                        distText,
+                        style: GoogleFonts.hankenGrotesk(
+                          color: Colors.white38,
+                          fontSize: 11,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
+                      const SizedBox(width: 12),
+                    ],
                     Text(
                       timeText,
                       style: GoogleFonts.hankenGrotesk(

@@ -285,7 +285,15 @@ class ApiClient {
           return true;
         }
       }
-      await clearTokens();
+      // Only the server saying the refresh token is no good signs this
+      // athlete out. Being rate-limited (429) or the server falling over (5xx)
+      // says nothing about the token, and used to throw away a perfectly good
+      // sign-in.
+      if (res.statusCode == 400 ||
+          res.statusCode == 401 ||
+          res.statusCode == 403) {
+        await clearTokens();
+      }
       return false;
     } catch (_) {
       return false;

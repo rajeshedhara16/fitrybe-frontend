@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/activity_kinds.dart';
 import 'api_service.dart';
 import 'calorie_estimator.dart';
 import 'health_service.dart';
@@ -198,6 +199,26 @@ class LiveSession {
 
   double get distanceMetres => _baseDistanceMetres + tracker.distanceMeters;
 
+  /// Whether this workout is measured in distance. Yoga or boxing is not: it
+  /// gets no GPS, and its calories come from time rather than ground covered.
+  bool get tracksDistance => ActivityKinds.tracksDistance(_activityType);
+
+  /// The goal's kind (Distance, Duration or Calories), or null without one.
+  String? get goalType => _goalType;
+
+  /// The goal's target, in the goal's own unit (km, minutes or kcal).
+  double? get goalTarget => _goalTarget;
+
+  /// Active calories for [time] spent on this workout.
+  int _caloriesFor(Duration time) => CalorieEstimator.estimate(
+        activity: _activityType,
+        elapsedSeconds: time.inSeconds,
+        distanceKm: distanceMetres / 1000,
+        // A football game shows distance but burns by time; only travel
+        // (running, cycling) is costed by the ground covered.
+        tracksDistance: ActivityKinds.caloriesFromDistance(_activityType),
+      );
+
   /// Begins a workout. Starting while one is already running does nothing, so
   /// a stray tap cannot wipe a session in progress.
   Future<void> start({
@@ -259,10 +280,7 @@ class LiveSession {
     final km = distanceMetres / 1000;
     final current = switch (type) {
       'Duration' => elapsed.inSeconds / 60.0,
-      'Calories' => CalorieEstimator.fromDistance(
-          activity: _activityType,
-          distanceKm: km,
-        ).toDouble(),
+      'Calories' => _caloriesFor(elapsed).toDouble(),
       _ => km,
     };
     return current / target;
@@ -289,17 +307,24 @@ class LiveSession {
 
   /// Ends the workout and hands back what it measured. The session is cleared,
   /// so the caller must save the summary it is given.
-  Future<LiveSessionSummary?> finish() async {
+  ///
+  /// [maxElapsed] caps the time recorded. A 1-minute goal noticed a few
+  /// seconds late, because the phone was busy or the app was in the
+  /// background, is still saved as 1 minute.
+  Future<LiveSessionSummary?> finish({Duration? maxElapsed}) async {
     if (!isActive) return null;
+
+    var time = elapsed;
+    if (maxElapsed != null && time > maxElapsed) time = maxElapsed;
 
     final summary = LiveSessionSummary(
       mode: _mode,
       sessionId: _sessionId,
       activityType: _activityType,
       title: _title,
-      elapsed: elapsed,
+      elapsed: time,
       distanceMetres: distanceMetres,
-      calories: state.calories,
+      calories: _caloriesFor(time),
       route: tracker.routeAsJson(),
     );
 
@@ -416,6 +441,9 @@ class LiveSession {
   }
 
   Future<void> _beginTracking() async {
+    // Nothing to measure for a workout that goes nowhere, so the GPS stays off
+    // and no location prompt or warning appears for yoga or a gym session.
+    if (!tracksDistance) return;
     try {
       await tracker.start(onUpdate: () {
         _publish();
@@ -441,6 +469,7 @@ class LiveSession {
       if (position != null) 'lng': position.longitude,
       'distance': distanceMetres,
       'calories': state.calories,
+      'duration': elapsed.inSeconds,
       'pace': paceMinPerKm ?? 0,
     });
   }
@@ -463,10 +492,7 @@ class LiveSession {
       title: _title,
       elapsed: elapsed,
       distanceKm: km,
-      calories: CalorieEstimator.fromDistance(
-        activity: _activityType,
-        distanceKm: km,
-      ),
+      calories: _caloriesFor(elapsed),
       heartRate: HealthService().healthNotifier.value.heartRate,
       locationWarning: _locationWarning,
       goalType: _goalType,

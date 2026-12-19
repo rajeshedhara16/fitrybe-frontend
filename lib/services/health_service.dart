@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:health/health.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class HealthDataSummary {
   final int todaySteps;
@@ -113,6 +114,7 @@ class HealthService {
 
     try {
       final List<HealthDataAccess> permissions = List.filled(_types.length, HealthDataAccess.READ);
+      await _rememberAsked();
       _isAuthorized = await _health.requestAuthorization(_types, permissions: permissions);
       if (_isAuthorized) {
         await fetchTodayHealthData();
@@ -123,6 +125,42 @@ class HealthService {
       _isAuthorized = false;
       return false;
     }
+  }
+
+  static const _askedKey = 'health_access_requested';
+
+  Future<void> _rememberAsked() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_askedKey, true);
+  }
+
+  /// Whether access is already granted, found out without showing anything.
+  ///
+  /// Only ever asks on purpose, from the health permission screen or by
+  /// turning on watch imports. A background refresh used to ask outright
+  /// whenever access was missing, so on Android someone who had said no got
+  /// the Health Connect screen again on every launch and every visit to the
+  /// Activity tab.
+  Future<bool> _checkAuthorized() async {
+    if (_isAuthorized) return true;
+    final permissions = List.filled(_types.length, HealthDataAccess.READ);
+    try {
+      final has = await _health.hasPermissions(_types, permissions: permissions);
+      if (has == true) return _isAuthorized = true;
+    } catch (_) {}
+    // iOS never says whether reading is allowed, so hasPermissions cannot
+    // answer there. Once the athlete has been asked, asking again shows
+    // nothing and simply lets the reads through.
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(_askedKey) == true) {
+        try {
+          _isAuthorized =
+              await _health.requestAuthorization(_types, permissions: permissions);
+        } catch (_) {}
+      }
+    }
+    return _isAuthorized;
   }
 
   /// Asks for access if it has not been granted yet, without forcing the
@@ -156,7 +194,9 @@ class HealthService {
     if (kIsWeb) return const [];
     final end = until ?? DateTime.now();
     if (!since.isBefore(end)) return const [];
-    if (!await ensureAuthorized()) return const [];
+    // Runs in the background, so it checks rather than asks: turning watch
+    // imports on is where the athlete is asked.
+    if (!await _checkAuthorized()) return const [];
 
     try {
       final points = await _health.getHealthDataFromTypes(
@@ -227,23 +267,8 @@ class HealthService {
 
     if (!kIsWeb) {
       try {
-        final List<HealthDataAccess> permissions = List.filled(_types.length, HealthDataAccess.READ);
-        
-        // Auto-request or check permissions if not yet authorized
-        if (!_isAuthorized) {
-          try {
-            final bool? hasPerms = await _health.hasPermissions(_types, permissions: permissions);
-            if (hasPerms == true) {
-              _isAuthorized = true;
-            } else {
-              _isAuthorized = await _health.requestAuthorization(_types, permissions: permissions);
-            }
-          } catch (_) {
-            _isAuthorized = await _health.requestAuthorization(_types, permissions: permissions);
-          }
-        }
-
-        if (_isAuthorized) {
+        // Checked, never asked: see [_checkAuthorized].
+        if (await _checkAuthorized()) {
           // 1. Fetch Today's steps via getTotalStepsInInterval
           try {
             final fetchedStepsToday = await _health.getTotalStepsInInterval(todayMidnight, now);

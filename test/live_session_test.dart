@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:fitrybe/services/clique_finisher.dart';
 import 'package:fitrybe/services/live_session.dart';
 
 /// A workout in progress has to survive leaving the screen and the app being
@@ -374,6 +375,101 @@ void main() {
       session.updateGoal(type: null, target: null);
       expect(session.goalProgress, isNull);
       expect(session.goalReached, isFalse);
+    });
+  });
+
+  group('activities that cover no ground', () {
+    test('yoga burns calories with time, with no distance and no GPS warning', () async {
+      final session = LiveSession();
+      await session.start(mode: LiveMode.solo, activityType: 'Yoga');
+      expect(session.tracksDistance, isFalse);
+
+      tick(const Duration(minutes: 30));
+      session.togglePause(); // publishes a fresh snapshot
+      session.togglePause();
+
+      expect(session.state.distanceKm, 0);
+      expect(session.state.calories, greaterThan(0),
+          reason: 'calories come from time, so 30 minutes of yoga is not 0 kcal');
+      expect(session.state.locationWarning, isNull,
+          reason: 'no GPS is started, so there is nothing to warn about');
+    });
+
+    test('a run that has gone nowhere still reads zero calories', () async {
+      final session = LiveSession();
+      await session.start(mode: LiveMode.solo, activityType: 'Running');
+      expect(session.tracksDistance, isTrue);
+
+      tick(const Duration(minutes: 30));
+      final summary = await session.finish();
+      expect(summary!.calories, 0, reason: 'a run is measured by ground covered');
+    });
+
+    test('a basketball game shows distance but burns calories by time', () async {
+      final session = LiveSession();
+      await session.start(mode: LiveMode.solo, activityType: 'Basketball');
+      expect(session.tracksDistance, isTrue);
+
+      tick(const Duration(minutes: 40));
+      final summary = await session.finish();
+      expect(summary!.calories, greaterThan(0),
+          reason: 'a game is not costed by the few metres GPS saw');
+    });
+
+    test('a calorie goal can be reached without moving', () async {
+      final session = LiveSession();
+      await session.start(
+        mode: LiveMode.solo,
+        activityType: 'Boxing',
+        goalType: 'Calories',
+        goalTarget: 50,
+      );
+      expect(session.goalReached, isFalse);
+      tick(const Duration(hours: 1));
+      expect(session.goalReached, isTrue);
+    });
+  });
+
+  group('a time goal noticed late', () {
+    test('is saved as the goal, not as however long it ran on', () async {
+      final session = LiveSession();
+      await session.start(
+        mode: LiveMode.solo,
+        activityType: 'Yoga',
+        goalType: 'Duration',
+        goalTarget: 1, // minutes
+      );
+
+      // The screen was closed and the minute passed unnoticed for a while.
+      tick(const Duration(minutes: 1, seconds: 40));
+      expect(session.goalReached, isTrue);
+
+      final summary = await CliqueFinisher().stop();
+      expect(summary!.elapsed, const Duration(minutes: 1));
+      expect(session.isActive, isFalse);
+    });
+
+    test('a workout without a time goal keeps its real length', () async {
+      final session = LiveSession();
+      await session.start(mode: LiveMode.solo, activityType: 'Yoga');
+      tick(const Duration(minutes: 7));
+
+      final summary = await CliqueFinisher().stop();
+      expect(summary!.elapsed, const Duration(minutes: 7));
+    });
+
+    test('a time goal not yet reached is not cut short', () async {
+      final session = LiveSession();
+      await session.start(
+        mode: LiveMode.solo,
+        activityType: 'Yoga',
+        goalType: 'Duration',
+        goalTarget: 10,
+      );
+      tick(const Duration(minutes: 4));
+
+      final summary = await CliqueFinisher().stop();
+      expect(summary!.elapsed, const Duration(minutes: 4));
     });
   });
 }

@@ -59,6 +59,15 @@ class CalorieEstimator {
     'rock climbing': 8.0,
     'golf': 4.8,
     'volleyball': 4.0,
+    // The rest of the activities the app offers, so none of them falls back
+    // to the catch-all figure.
+    'lifting': 5.0,
+    'yoga (outdoor)': 2.5,
+    'football/soccer': 7.0,
+    'rugby': 8.3,
+    'calisthenics (park)': 8.0,
+    'disc golf': 3.0,
+    'frisbee': 3.0,
   };
 
   static const double _defaultKcalPerKgPerKm = 0.8;

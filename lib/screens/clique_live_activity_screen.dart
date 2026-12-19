@@ -7,7 +7,8 @@ import '../services/api_service.dart';
 import '../services/units.dart';
 import '../services/session_service.dart';
 import '../services/socket_service.dart';
-import '../services/achievement_service.dart';
+import '../models/activity_kinds.dart';
+import '../services/clique_finisher.dart';
 import '../services/live_session.dart';
 import '../widgets/state_views.dart';
 import '../widgets/user_avatar.dart';
@@ -91,6 +92,42 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
   /// share it afterwards with its real distance and pace attached.
   Map<String, dynamic>? _savedActivity;
 
+  /// Whether the saved workout is being fetched, for a session that ended
+  /// without this screen saving it: reopened later, or finished in the
+  /// background.
+  bool _findingSaved = false;
+
+  /// Fetches this athlete's saved workout for the session, so a finished
+  /// Clique can always be shared, and knows if it already was.
+  Future<void> _findSavedActivity() async {
+    final id = widget.sessionId;
+    if (id == null || _savedActivity != null || _findingSaved) return;
+    _findingSaved = true;
+    try {
+      final rows = await ApiService.getActivities(
+        source: 'CLIQUE',
+        cliqueSessionId: id,
+        limit: 50,
+      );
+      // Checked here too: a server not yet updated ignores the filter and
+      // returns every Clique workout.
+      final mine = rows.where((a) => '${a['cliqueSessionId'] ?? ''}' == id);
+      if (mine.isEmpty || !mounted) return;
+      final activity = mine.first;
+      final posts = (activity['_count'] is Map)
+          ? ((activity['_count'] as Map)['posts'] as num?)?.toInt() ?? 0
+          : 0;
+      setState(() {
+        _savedActivity = activity;
+        if (posts > 0) _hasShared = true;
+      });
+    } catch (e) {
+      debugPrint('Clique: could not find the saved workout: $e');
+    } finally {
+      _findingSaved = false;
+    }
+  }
+
   /// They have already shared this one, so the button says so rather than
   /// inviting a second post about the same workout.
   bool _hasShared = false;
@@ -99,6 +136,14 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
   /// an athlete walk back to the feed and return without the clock resetting
   /// or the GPS being torn down underneath them.
   LiveSession get _live => LiveSession();
+
+  /// Whether this activity is measured in distance. Yoga, boxing or a gym
+  /// session is not, so it shows calories and time instead of 0.00 km.
+  bool get _tracksDistance => ActivityKinds.tracksDistance(_selectedActivityType);
+
+  /// The leaderboard's measure. Distance is only offered where it means
+  /// something.
+  String get _metric => _tracksDistance ? _selectedMetricFilter : 'CALORIES';
 
   /// Whether the session on screen is the one currently being recorded.
   bool get _isRecording => _live.isActive && _live.sessionId == widget.sessionId;
@@ -461,6 +506,19 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
     if (isLive && _hasJoined && !_live.isActive && !_iFinished && !_isCompleted) {
       _startLive();
     }
+
+    // Finished, but this screen did not save it: find what was saved, so it
+    // can still be shared.
+    if (_iFinished && !_isRecording && _savedActivity == null) {
+      _findSavedActivity();
+    }
+
+    // Still recording an activity that is already over: it ended while this
+    // screen was closed. Saved now, so it reads as ended rather than showing
+    // a clock still running and an END & SAVE button.
+    if (_isCompleted && _isRecording) {
+      _finishAndSaveActivity();
+    }
   }
 
   /// Accepts the invitation from inside the session itself. Without this the
@@ -634,10 +692,10 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
   }
 
   void _sortSquadMembers() {
-    if (_selectedMetricFilter == 'DISTANCE') {
+    if (_metric == 'DISTANCE') {
       _squadMembers.sort((a, b) => (b['distance'] as double)
           .compareTo(a['distance'] as double));
-    } else if (_selectedMetricFilter == 'CALORIES') {
+    } else if (_metric == 'CALORIES') {
       _squadMembers.sort((a, b) =>
           (b['calories'] as int).compareTo(a['calories'] as int));
     }
@@ -757,7 +815,7 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
     if (_locallyFinished) return;
     HapticFeedback.heavyImpact();
 
-    final summary = await _live.finish();
+    final summary = await CliqueFinisher().stop();
     // Shown as ended straight away: whether the server can be reached has no
     // bearing on the fact that this athlete has stopped.
     if (mounted) {
@@ -766,44 +824,16 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
         _mySummary = summary;
       });
     }
-    final seconds = summary?.elapsed.inSeconds ?? 0;
-    final metres = summary?.distanceMetres ?? 0;
-    final calories = summary?.calories ?? 0;
-    final km = metres / 1000;
-    final route = summary?.route ?? const <Map<String, double>>[];
-
-    if (mounted) setState(() {});
+    // Already stopped and saved elsewhere, by the background finisher.
+    if (summary == null) {
+      await _loadSession();
+      return;
+    }
 
     try {
-      // Save the workout. Posting it is a separate, deliberate choice -
-      // finishing a run is not the same as wanting to tell everyone about it.
-      final activity = await ApiService.logActivity({
-        'title': _selectedActivityName,
-        'type': _selectedActivityType,
-        'duration': seconds,
-        'distance': metres,
-        'calories': calories,
-        if (km > 0.01) 'avgPace': (seconds / 60) / km,
-        if (route.isNotEmpty) 'routeData': route,
-        // Marks it as a clique workout, which keeps it out of the solo
-        // recorder's history while it still counts towards stats and goals.
-        'cliqueSessionId': ?widget.sessionId,
-      });
+      final activity = await CliqueFinisher.save(summary, endSession: endSession);
       if (mounted) setState(() => _savedActivity = activity);
-
-      // Settles this athlete's row on the squad leaderboard. The server
-      // closes the session itself once nobody is left running.
-      if (widget.sessionId != null) {
-        await ApiService.finishClique(
-          widget.sessionId!,
-          distance: metres,
-          duration: seconds,
-          calories: calories,
-          endSession: endSession,
-        );
-        await _loadSession();
-      }
-      AchievementService().sync();
+      await _loadSession();
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1283,8 +1313,10 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
           physics: const BouncingScrollPhysics(),
           child: Row(
             children: [
-              _buildFilterChip('DISTANCE', Icons.straighten_rounded),
-              const SizedBox(width: 8),
+              if (_tracksDistance) ...[
+                _buildFilterChip('DISTANCE', Icons.straighten_rounded),
+                const SizedBox(width: 8),
+              ],
               _buildFilterChip('CALORIES', Icons.local_fire_department_rounded),
             ],
           ),
@@ -1294,7 +1326,7 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
   }
 
   Widget _buildFilterChip(String label, IconData icon) {
-    final bool isSelected = _selectedMetricFilter == label;
+    final bool isSelected = _metric == label;
     return GestureDetector(
       onTap: () {
         HapticFeedback.selectionClick();
@@ -1399,9 +1431,10 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
     final double dist = (member['distance'] as num).toDouble();
     final int calories = member['calories'] as int? ?? 0;
 
-    final String metricText = _selectedMetricFilter == 'CALORIES'
+    // Distance in whichever unit this athlete reads in.
+    final String metricText = _metric == 'CALORIES'
         ? '$calories kcal'
-        : '${dist.toStringAsFixed(2)} km';
+        : '${Units.fromKm(dist).toStringAsFixed(2)} ${Units.distanceUnit}';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -1555,6 +1588,7 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
               (m) => SlidableSquadTile(
                 key: ValueKey(m['id']),
                 member: m,
+                showPace: _tracksDistance,
                 // Only the host can drop someone from the squad.
                 canRemove: _currentUserIsAdmin && m['isYou'] != true,
                 onRemove: () {
@@ -1851,14 +1885,15 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
                   firstChild: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // Primary Metrics Grid (Distance & Duration)
+                      // Primary Metrics Grid: distance, or calories for an
+                      // activity that covers no ground, beside the duration.
                       Row(
                         children: [
                           Expanded(
                             child: Column(
                               children: [
                                 Text(
-                                  'YOUR DISTANCE',
+                                  _tracksDistance ? 'YOUR DISTANCE' : 'CALORIES',
                                   style: GoogleFonts.hankenGrotesk(
                                     color: Colors.white38,
                                     fontSize: 11,
@@ -1873,8 +1908,10 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
                                   textBaseline: TextBaseline.alphabetic,
                                   children: [
                                     Text(
-                                      Units.fromKm(_activeDistance)
-                                          .toStringAsFixed(2),
+                                      _tracksDistance
+                                          ? Units.fromKm(_activeDistance)
+                                              .toStringAsFixed(2)
+                                          : '$_activeCalories',
                                       style: GoogleFonts.anybody(
                                         color: Colors.white,
                                         fontSize: 44,
@@ -1883,7 +1920,7 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
                                     ),
                                     const SizedBox(width: 4),
                                     Text(
-                                      Units.distanceUnit,
+                                      _tracksDistance ? Units.distanceUnit : 'kcal',
                                       style: GoogleFonts.hankenGrotesk(
                                         color: Colors.white38,
                                         fontSize: 16,
@@ -1924,26 +1961,30 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
                       ),
                       const SizedBox(height: 16),
 
-                      // Secondary Metrics Bento Grid
+                      // Secondary Metrics Bento Grid. Pace and calories
+                      // only for distance; otherwise calories are already the
+                      // headline above.
                       Row(
                         children: [
-                          Expanded(
-                            child: _buildBentoCard(
-                              'AVG PACE',
-                              _getPaceString(),
-                              Units.paceUnit,
+                          if (_tracksDistance) ...[
+                            Expanded(
+                              child: _buildBentoCard(
+                                'AVG PACE',
+                                _getPaceString(),
+                                Units.paceUnit,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildBentoCard(
-                              'CALORIES',
-                              '$_activeCalories',
-                              'kcal',
-                              hasAccentBorder: true,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: _buildBentoCard(
+                                'CALORIES',
+                                '$_activeCalories',
+                                'kcal',
+                                hasAccentBorder: true,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
+                            const SizedBox(width: 12),
+                          ],
                           Expanded(
                             child: _buildBentoCard(
                               'AVG BPM',
@@ -2075,7 +2116,7 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  'DISTANCE',
+                                  _tracksDistance ? 'DISTANCE' : 'CALORIES',
                                   style: GoogleFonts.hankenGrotesk(
                                     color: Colors.white38,
                                     fontSize: 8,
@@ -2088,8 +2129,10 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
                                   textBaseline: TextBaseline.alphabetic,
                                   children: [
                                     Text(
-                                      Units.fromKm(_activeDistance)
-                                          .toStringAsFixed(2),
+                                      _tracksDistance
+                                          ? Units.fromKm(_activeDistance)
+                                              .toStringAsFixed(2)
+                                          : '$_activeCalories',
                                       style: GoogleFonts.anybody(
                                         color: Colors.white,
                                         fontSize: 26,
@@ -2098,7 +2141,7 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
                                     ),
                                     const SizedBox(width: 3),
                                     Text(
-                                      Units.distanceUnit,
+                                      _tracksDistance ? Units.distanceUnit : 'kcal',
                                       style: GoogleFonts.hankenGrotesk(
                                         color: Colors.white38,
                                         fontSize: 12,
@@ -2509,11 +2552,14 @@ class SlidableSquadTile extends StatefulWidget {
   final VoidCallback onRemove;
   /// Only the host may swipe a member out of the squad.
   final bool canRemove;
+  /// Pace means nothing for an activity that covers no ground.
+  final bool showPace;
   const SlidableSquadTile({
     super.key,
     required this.member,
     required this.onRemove,
     this.canRemove = false,
+    this.showPace = true,
   });
 
   @override
@@ -2682,14 +2728,16 @@ class _SlidableSquadTileState extends State<SlidableSquadTile> {
                       ],
                     ],
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Pace: ${widget.member['pace']}',
-                    style: GoogleFonts.hankenGrotesk(
-                      color: Colors.white38,
-                      fontSize: 12,
+                  if (widget.showPace) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      'Pace: ${widget.member['pace']}',
+                      style: GoogleFonts.hankenGrotesk(
+                        color: Colors.white38,
+                        fontSize: 12,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ],

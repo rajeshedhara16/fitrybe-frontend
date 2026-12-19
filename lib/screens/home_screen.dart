@@ -9,6 +9,7 @@ import 'record_screen.dart';
 import 'trybes_tab.dart';
 import '../services/clique_highlight.dart';
 import '../services/chat_unread_service.dart';
+import '../services/clique_finisher.dart';
 import 'clique_tab.dart';
 import 'profile_tab.dart';
 import 'notifications_tab.dart';
@@ -26,6 +27,7 @@ import '../services/socket_service.dart';
 import '../services/api_service.dart';
 import '../services/goal_progress.dart';
 import '../services/units.dart';
+import '../services/activity_events.dart';
 import '../services/health_import.dart';
 import '../services/health_service.dart';
 import '../services/session_service.dart';
@@ -48,7 +50,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _currentNavIndex = 0;
   int _activeTrybesSubTab = 0; // 0: Trybe, 1: Friends
   int _activeCliqueSubTab = 0; // 0: Activity, 1: Challenges (hidden), 2: Synergy
@@ -103,6 +105,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final socket = SocketService();
     socket.connect();
     socket.on('clique:lobby_updated', _onLobbyChanged);
@@ -126,12 +129,43 @@ class _HomeScreenState extends State<HomeScreen> {
     // Workouts recorded on a watch arrive on their own, without the athlete
     // having to open a settings screen to ask for them.
     HealthImport().syncIfDue();
+    // Home's own figures follow every saved, imported or deleted workout.
+    ActivityEvents.changed.addListener(_onActivityChanged);
     // A workout interrupted by the app being killed is picked back up.
     LiveSession().restore();
+    // Ends a Clique whose goal is met, or which closes, while its screen is
+    // not open.
+    CliqueFinisher().start();
   }
 
   void _onLobbyChanged(dynamic _) {
     if (mounted) _loadLiveSessions();
+  }
+
+  void _onActivityChanged() {
+    if (mounted) _loadAnalytics();
+  }
+
+  DateTime? _lastResumeRefresh;
+
+  /// Back in the foreground: what happened while the app was away is brought
+  /// in. Today's health figures are re-read, a watch workout is imported if
+  /// one is due, and screens showing workouts reload. Switching apps for a
+  /// few seconds does not count.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    final now = DateTime.now();
+    final last = _lastResumeRefresh;
+    if (last != null && now.difference(last) < const Duration(seconds: 30)) {
+      return;
+    }
+    _lastResumeRefresh = now;
+    HealthService().fetchTodayHealthData();
+    // An import that finds something announces it itself; the general refresh
+    // below covers what changed on the server from elsewhere.
+    HealthImport().syncIfDue();
+    ActivityEvents.notifyChanged();
   }
 
   /// Brings forward a tab something else asked for — a tapped invite wanting
@@ -205,6 +239,8 @@ class _HomeScreenState extends State<HomeScreen> {
     _searchController.dispose();
     _searchFocusNode.dispose();
     AppNavigator.requestedTab.removeListener(_onTabRequested);
+    WidgetsBinding.instance.removeObserver(this);
+    ActivityEvents.changed.removeListener(_onActivityChanged);
     _progressPageController.dispose();
     super.dispose();
   }
@@ -1640,27 +1676,19 @@ class _HomeScreenState extends State<HomeScreen> {
         clipBehavior: Clip.none,
         children: [
           child!,
+          // A dot rather than a count: it says there is something to read,
+          // which is all the icon needs to say.
           if (count > 0)
             Positioned(
-              top: -6,
-              right: -8,
+              top: -2,
+              right: -3,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                constraints: const BoxConstraints(minWidth: 17),
+                width: 10,
+                height: 10,
                 decoration: BoxDecoration(
                   color: _accent,
-                  borderRadius: BorderRadius.circular(9),
+                  shape: BoxShape.circle,
                   border: Border.all(color: const Color(0xFF131316), width: 1.5),
-                ),
-                child: Text(
-                  count > 99 ? '99+' : '$count',
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.hankenGrotesk(
-                    color: Colors.white,
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.bold,
-                    height: 1.3,
-                  ),
                 ),
               ),
             ),

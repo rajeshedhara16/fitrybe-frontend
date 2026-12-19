@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'activity_events.dart';
 import 'package:http_parser/http_parser.dart' show MediaType;
 import 'api_client.dart';
 
@@ -31,8 +32,25 @@ class ApiService {
 
   static Map<String, dynamic> _decodeMap(http.Response res) {
     if (res.body.isEmpty) return const {};
-    final decoded = jsonDecode(res.body);
-    return decoded is Map<String, dynamic> ? decoded : {'data': decoded};
+    try {
+      final decoded = jsonDecode(res.body);
+      return decoded is Map<String, dynamic> ? decoded : {'data': decoded};
+    } on FormatException {
+      // Not JSON: a proxy's error page, or a limiter's plain-text reply.
+      // Read as a failure with a sentence a person can act on, rather than
+      // showing them a parser error.
+      return {'error': _plainError(res.statusCode)};
+    }
+  }
+
+  static String _plainError(int status) {
+    if (status == 429) {
+      return 'Too many attempts. Wait a few minutes and try again.';
+    }
+    if (status >= 500) {
+      return 'Fitrybe is having trouble right now. Try again shortly.';
+    }
+    return 'Something went wrong (error $status). Try again.';
   }
 
   /// Throws [ApiException] carrying the backend's `error` message on non-2xx.
@@ -383,7 +401,9 @@ class ApiService {
   static Future<Map<String, dynamic>?> logActivity(
       Map<String, dynamic> activity) async {
     final res = await _client.post('/activities', body: activity);
-    return _ensureOk(res)['activity'] as Map<String, dynamic>?;
+    final saved = _ensureOk(res)['activity'] as Map<String, dynamic>?;
+    ActivityEvents.notifyChanged();
+    return saved;
   }
 
   /// Files workouts read from Apple Health or Health Connect.
@@ -395,7 +415,9 @@ class ApiService {
       List<Map<String, dynamic>> activities) async {
     final res = await _client
         .post('/activities/import', body: {'activities': activities});
-    return _ensureOk(res);
+    final body = _ensureOk(res);
+    if (((body['imported'] as num?) ?? 0) > 0) ActivityEvents.notifyChanged();
+    return body;
   }
 
   /// [source] narrows to where workouts were recorded, 'RECORDED' or
@@ -404,12 +426,14 @@ class ApiService {
     String? userId,
     String? type,
     String? source,
+    String? cliqueSessionId,
     int limit = 20,
   }) async {
     final res = await _client.get('/activities${_query({
           'userId': userId,
           'type': type,
           'source': source,
+          'cliqueSessionId': cliqueSessionId,
           'limit': limit,
         })}');
     return _listOf(res, 'activities');
@@ -418,22 +442,31 @@ class ApiService {
   /// Your own figures by default, or another athlete's when [userId] is given.
   /// The server builds someone else's from what they let others see, and
   /// returns an empty summary if they have hidden their workouts.
-  static Future<Map<String, dynamic>> getAnalytics({String? userId}) async {
+  ///
+  /// With [throwOnError] a failure throws [ApiException] instead of returning
+  /// an empty map, for a screen that would otherwise show zeroes as if they
+  /// were real.
+  static Future<Map<String, dynamic>> getAnalytics(
+      {String? userId, bool throwOnError = false}) async {
     final res =
         await _client.get('/activities/analytics${_query({'userId': userId})}');
+    if (throwOnError) return _ensureOk(res);
     if (res.statusCode >= 300) return const {};
     return _decodeMap(res);
   }
 
   static Future<bool> deleteActivity(String activityId) async {
     final res = await _client.delete('/activities/$activityId');
-    return res.statusCode < 300;
+    final ok = res.statusCode < 300;
+    if (ok) ActivityEvents.notifyChanged();
+    return ok;
   }
 
   // ── 4. GOALS ───────────────────────────────────────────────────────────────
 
-  static Future<Map<String, dynamic>> getGoals() async {
+  static Future<Map<String, dynamic>> getGoals({bool throwOnError = false}) async {
     final res = await _client.get('/goals');
+    if (throwOnError) return _ensureOk(res);
     if (res.statusCode >= 300) return const {};
     return _decodeMap(res);
   }
@@ -441,14 +474,18 @@ class ApiService {
   static Future<Map<String, dynamic>?> updateGoals(
       Map<String, dynamic> goals) async {
     final res = await _client.put('/goals', body: goals);
-    return _ensureOk(res)['goal'] as Map<String, dynamic>?;
+    final goal = _ensureOk(res)['goal'] as Map<String, dynamic>?;
+    ActivityEvents.notifyChanged();
+    return goal;
   }
 
   /// Removes the goal for one period, leaving the others in place.
   /// [period] is DAILY, WEEKLY or MONTHLY.
   static Future<bool> deleteGoal(String period) async {
     final res = await _client.delete('/goals/${period.toUpperCase()}');
-    return res.statusCode < 300;
+    final ok = res.statusCode < 300;
+    if (ok) ActivityEvents.notifyChanged();
+    return ok;
   }
 
   // ── 5. TRYBES ──────────────────────────────────────────────────────────────
@@ -812,7 +849,10 @@ class ApiService {
       'calories': calories,
       'endSession': endSession,
     });
-    return res.statusCode < 300;
+    final ok = res.statusCode < 300;
+    // Finishing files this athlete's figures for the session.
+    if (ok) ActivityEvents.notifyChanged();
+    return ok;
   }
 
   static Future<bool> setCliqueReady(String sessionId, bool isReady) async {

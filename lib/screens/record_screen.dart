@@ -1,3 +1,4 @@
+import '../models/activity_kinds.dart';
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
@@ -31,22 +32,9 @@ class _RecordScreenState extends State<RecordScreen>
   String _selectedActivityName = 'Walking';
   IconData _selectedActivityIcon = Icons.directions_walk_rounded;
 
-  bool get _isGpsActivity {
-    const gpsActivities = {
-      'Running',
-      'Cycling',
-      'Walking',
-      'Hiking',
-      'Roller Skating',
-      'Skateboarding',
-      'Swimming',
-      'Kayaking',
-      'Rowing',
-      'Skiing',
-      'Snowboarding',
-    };
-    return gpsActivities.contains(_selectedActivityName);
-  }
+  /// Whether this workout is measured in distance, from the one list the
+  /// whole app shares.
+  bool get _isGpsActivity => ActivityKinds.tracksDistance(_selectedActivityName);
 
   // ── Tracking state ──────────────────────────────────────────────────────────
   /// The workout in progress lives in [LiveSession], so leaving this screen

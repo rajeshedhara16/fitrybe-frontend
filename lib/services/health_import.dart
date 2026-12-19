@@ -50,8 +50,10 @@ class HealthImport {
   /// Anything shorter than this is a stray tap on a watch, not a session.
   static const minimumDuration = Duration(seconds: 60);
 
-  /// Workouts are re-read no more than this often while the app is used.
-  static const syncInterval = Duration(hours: 1);
+  /// Workouts are re-read no more than this often. Checked whenever the app
+  /// opens or comes back to the foreground, so a watch workout turns up within
+  /// minutes of the athlete looking, without hammering the health store.
+  static const syncInterval = Duration(minutes: 15);
 
   /// One request carries at most this many, matching the server's limit.
   static const maxPerSync = 200;
