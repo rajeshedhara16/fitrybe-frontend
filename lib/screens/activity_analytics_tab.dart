@@ -13,6 +13,8 @@ import '../services/health_service.dart';
 import '../services/activity_events.dart';
 import '../services/health_import.dart';
 import '../services/today_totals.dart';
+import '../services/activity_insights.dart';
+import '../services/sleep_nights.dart';
 import '../models/activity_kinds.dart';
 
 class ActivityAnalyticsTab extends StatefulWidget {
@@ -44,19 +46,77 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
   /// not overwrite a newer one.
   int _loadSeq = 0;
 
+  /// Daily steps, nightly sleep and resting heart rate for the insights.
+  /// Read from the phone's health store, so each is empty without access.
+  Map<DateTime, int> _dailySteps = const {};
+  Map<DateTime, SleepNight> _sleepNights = const {};
+  Map<DateTime, double> _restingHeartRate = const {};
+  DateTime? _healthReadAt;
+
+  /// Whether to offer turning on sleep and resting heart rate, once.
+  bool _offerWellness = false;
+  bool _requestingWellness = false;
+
+  /// Re-reads the health history, at most every few minutes unless
+  /// [force]d: past days barely change, and each read is several queries.
+  Future<void> _loadHealthHistory({bool force = false}) async {
+    final last = _healthReadAt;
+    if (!force &&
+        last != null &&
+        DateTime.now().difference(last) < const Duration(minutes: 5)) {
+      return;
+    }
+    _healthReadAt = DateTime.now();
+    final health = HealthService();
+    final results = await Future.wait<Object>([
+      health.fetchDailySteps(days: 14),
+      health.fetchNightlySleep(nights: 14),
+      health.fetchRestingHeartRate(days: 28),
+      health.shouldOfferWellnessAccess(),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _dailySteps = results[0] as Map<DateTime, int>;
+      _sleepNights = results[1] as Map<DateTime, SleepNight>;
+      _restingHeartRate = results[2] as Map<DateTime, double>;
+      // Only for someone already sharing activity with the app: asking a
+      // person who never connected a health store about sleep makes no sense.
+      _offerWellness = (results[3] as bool) && health.isAuthorized;
+    });
+  }
+
+  Future<void> _allowWellness() async {
+    if (_requestingWellness) return;
+    HapticFeedback.selectionClick();
+    setState(() => _requestingWellness = true);
+    await HealthService().requestWellnessAccess();
+    if (!mounted) return;
+    setState(() {
+      _requestingWellness = false;
+      _offerWellness = false;
+    });
+    await _loadHealthHistory(force: true);
+  }
+
+  void _onActivityChanged() {
+    _fetchBackendAnalytics();
+    _loadHealthHistory();
+  }
+
   @override
   void initState() {
     super.initState();
     _fetchBackendAnalytics();
     HealthService().fetchTodayHealthData();
+    _loadHealthHistory();
     // A workout saved, imported or deleted, a Clique finished, a goal edited,
     // or the app coming back: reload while this tab is on screen.
-    ActivityEvents.changed.addListener(_fetchBackendAnalytics);
+    ActivityEvents.changed.addListener(_onActivityChanged);
   }
 
   @override
   void dispose() {
-    ActivityEvents.changed.removeListener(_fetchBackendAnalytics);
+    ActivityEvents.changed.removeListener(_onActivityChanged);
     super.dispose();
   }
 
@@ -100,6 +160,7 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
     HapticFeedback.lightImpact();
     await Future.wait([
       HealthService().fetchTodayHealthData(),
+      _loadHealthHistory(force: true),
       if (HealthImport().isEnabled) HealthImport().syncNow(),
     ]);
     await _fetchBackendAnalytics();
@@ -218,8 +279,8 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
           _buildPersonalRecordsGrid(),
           const SizedBox(height: 24),
 
-          // Section 7: AI Fitness Insights
-          _buildAIInsights(),
+          // Section 7: Insights, worked out from workouts, steps and goals
+          _buildInsights(),
           const SizedBox(height: 24),
 
           // Section 8: Locked Premium Overlay. Its numbers are placeholders
@@ -275,12 +336,11 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
         final summary = _analyticsData?['summary'] as Map<String, dynamic>?;
         final int backendWorkouts = summary?['totalWorkouts'] ?? 0;
 
-        // The phone's health figures and Fitrybe's own workouts together,
-        // so a run recorded here counts without health access.
-        final today = TodayTotals.combine(
-          health: health,
-          activities:
-              _analyticsData?['recentActivities'] as List<dynamic>? ?? const [],
+        // Workouts only, watch workouts included once imported. Not the
+        // phone's all-day walking distance and active energy, which would
+        // pass for workout figures here.
+        final today = TodayTotals.fromActivities(
+          _analyticsData?['recentActivities'] as List<dynamic>? ?? const [],
         );
         final int todayWorkouts = today.workouts;
 
@@ -1531,7 +1591,9 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
             final String lowerType = typeName.toLowerCase();
             if (lowerType.contains('run')) {
               icon = Icons.directions_run;
-            } else if (lowerType.contains('cycle') || lowerType.contains('bike')) {
+            } else if (lowerType.contains('cycl') ||
+                lowerType.contains('bike') ||
+                lowerType.contains('ride')) {
               icon = Icons.pedal_bike;
             } else if (lowerType.contains('strength') || lowerType.contains('gym')) {
               icon = Icons.fitness_center;
@@ -2094,101 +2156,292 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
     );
   }
 
-  Widget _buildAIInsights() {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: _cardBg.withValues(alpha: 0.7),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: _accent.withValues(alpha: 0.2)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+  /// A few plain observations about the last two weeks: trends in steps and
+  /// workouts, streaks, personal bests and goal pace. Worked out on the phone
+  /// from figures the app already has; see [ActivityInsights].
+  Widget _buildInsights() {
+    final data = _analyticsData;
+    final insights = data == null
+        ? const <Insight>[]
+        : ActivityInsights.build(
+            activities: data['recentActivities'] as List<dynamic>? ?? const [],
+            dailySteps: _dailySteps,
+            nightlySleep: _sleepNights,
+            restingHeartRate: _restingHeartRate,
+            records: data['records'] as List<dynamic>? ?? const [],
+            goals: _goalsData?['goals'] as List<dynamic>? ?? const [],
+          );
+
+    final Widget content;
+    if (data == null) {
+      content = _loading
+          ? Column(children: [
+              _buildInsightSkeleton(),
+              _buildInsightDivider(),
+              _buildInsightSkeleton(),
+            ])
+          : _buildInsightRow(
+              icon: Icons.cloud_off_rounded,
+              color: Colors.white54,
+              title: 'Insights unavailable',
+              body: 'They will appear once your activity loads.',
+            );
+    } else if (insights.isEmpty) {
+      content = _buildInsightRow(
+        icon: Icons.insights_rounded,
+        color: _accent,
+        title: 'Your insights are on the way',
+        body: 'Log a few workouts and this fills in with **streaks**, '
+            '**personal bests** and how each week compares with the last.',
+      );
+    } else {
+      content = Column(
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          for (var i = 0; i < insights.length; i++) ...[
+            if (i > 0) _buildInsightDivider(),
+            _buildInsightFor(insights[i]),
+          ],
+        ],
+      );
+    }
+
+    // Offered once, under whatever is shown, for someone sharing activity
+    // but not yet sleep or resting heart rate.
+    final Widget body = data != null && _offerWellness
+        ? Column(
             children: [
-              Row(
-                children: [
-                  Icon(Icons.auto_awesome, color: _accent, size: 20),
-                  const SizedBox(width: 8),
-                  Text(
-                    'AI Fitness Insights',
-                    style: GoogleFonts.hankenGrotesk(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
+              content,
+              _buildInsightDivider(),
+              _buildInsightRow(
+                icon: Icons.bedtime_rounded,
+                color: const Color(0xFFA78BFA),
+                title: 'Add sleep and heart rate',
+                body: 'See how your sleep and resting heart rate are trending.',
+                trailing: _buildAllowButton(),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: _accent.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: _accent.withValues(alpha: 0.3)),
+            ],
+          )
+        : content;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Insights',
+                style: GoogleFonts.hankenGrotesk(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
                 ),
-                child: Text(
-                  'COMING SOON',
+              ),
+            ),
+            Text(
+              'Last 2 weeks',
+              style: GoogleFonts.hankenGrotesk(
+                color: Colors.white38,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        // Grows and shrinks smoothly as steps arrive after the workouts, so
+        // the page below does not jump.
+        AnimatedSize(
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+            decoration: BoxDecoration(
+              color: _cardBg.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+            ),
+            child: body,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAllowButton() => GestureDetector(
+        onTap: _allowWellness,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: _accent.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: _requestingWellness
+              ? SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: _accent),
+                )
+              : Text(
+                  'Allow',
                   style: GoogleFonts.hankenGrotesk(
                     color: _accent,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 0.5,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-              ),
-            ],
+        ),
+      );
+
+  Widget _buildInsightFor(Insight insight) {
+    final (icon, color) = switch (insight.kind) {
+      InsightKind.personalBest => (Icons.emoji_events_rounded, const Color(0xFFFACC15)),
+      InsightKind.goalReached => (Icons.flag_rounded, const Color(0xFF4ADE80)),
+      InsightKind.goalPace => (Icons.outlined_flag_rounded, _accent),
+      InsightKind.streak => (Icons.bolt_rounded, const Color(0xFFFBBF24)),
+      InsightKind.quiet => (Icons.hourglass_bottom_rounded, const Color(0xFFA78BFA)),
+      InsightKind.workoutsUp => (Icons.local_fire_department_rounded, _accent),
+      InsightKind.steadyRoutine => (Icons.event_repeat_rounded, const Color(0xFF60A5FA)),
+      InsightKind.lighterWeek => (Icons.trending_down_rounded, const Color(0xFF94A3B8)),
+      InsightKind.stepsUp => (Icons.directions_walk_rounded, const Color(0xFF4ADE80)),
+      InsightKind.stepsDown => (Icons.directions_walk_rounded, const Color(0xFF94A3B8)),
+      InsightKind.sleepLess => (Icons.bedtime_rounded, const Color(0xFFA78BFA)),
+      InsightKind.sleepMore => (Icons.bedtime_rounded, const Color(0xFF818CF8)),
+      InsightKind.sleepShort => (Icons.bedtime_rounded, const Color(0xFFFBBF24)),
+      InsightKind.restingDown => (Icons.monitor_heart_rounded, const Color(0xFFF87171)),
+      InsightKind.restingUp => (Icons.monitor_heart_rounded, const Color(0xFFFB923C)),
+      InsightKind.volumeUp => (Icons.route_rounded, const Color(0xFF60A5FA)),
+      InsightKind.morning => (Icons.wb_sunny_rounded, const Color(0xFFF59E0B)),
+      InsightKind.afternoon => (Icons.wb_twilight_rounded, const Color(0xFFFB923C)),
+      InsightKind.evening => (Icons.nights_stay_rounded, const Color(0xFFA78BFA)),
+      InsightKind.night => (Icons.bedtime_rounded, const Color(0xFF818CF8)),
+      InsightKind.weekSummary => (Icons.insights_rounded, _accent),
+    };
+    return _buildInsightRow(
+      icon: icon,
+      color: color,
+      title: insight.title,
+      body: insight.body,
+    );
+  }
+
+  /// One insight: a tinted icon tile, a title, and a sentence whose
+  /// `**marked**` figures stand out in white.
+  Widget _buildInsightRow({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String body,
+    Widget? trailing,
+  }) {
+    final parts = body.split('**');
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Icon(icon, color: color, size: 22),
           ),
-          const SizedBox(height: 14),
-          Text(
-            'Personalized AI Coach on the Horizon',
-            style: GoogleFonts.anybody(
-              color: Colors.white,
-              fontSize: 15,
-              fontWeight: FontWeight.bold,
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: GoogleFonts.hankenGrotesk(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      for (var i = 0; i < parts.length; i++)
+                        TextSpan(
+                          text: parts[i],
+                          style: i.isOdd
+                              ? const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                )
+                              : null,
+                        ),
+                    ],
+                  ),
+                  style: GoogleFonts.hankenGrotesk(
+                    color: Colors.white60,
+                    fontSize: 13.5,
+                    height: 1.4,
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            'We\'re developing a custom AI engine to analyze your logged workouts, recovery trends, and exertion data to deliver actionable, data-driven training guidance.',
-            style: GoogleFonts.hankenGrotesk(
-              color: Colors.white60,
-              fontSize: 12.5,
-              height: 1.4,
+          if (trailing != null) ...[
+            const SizedBox(width: 12),
+            Padding(
+              padding: const EdgeInsets.only(top: 9),
+              child: trailing,
             ),
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _buildAIComingSoonPill('Adaptive Coaching'),
-              _buildAIComingSoonPill('Recovery Metrics'),
-              _buildAIComingSoonPill('Smart Milestone Predictor'),
-            ],
-          ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildAIComingSoonPill(String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1B1B1E),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
-      child: Text(
-        label,
-        style: GoogleFonts.hankenGrotesk(
-          color: Colors.white70,
-          fontSize: 11,
-          fontWeight: FontWeight.w500,
-        ),
+  Widget _buildInsightDivider() => Divider(
+        height: 1,
+        thickness: 1,
+        color: Colors.white.withValues(alpha: 0.06),
+      );
+
+  /// A row's shape while the first load is under way.
+  Widget _buildInsightSkeleton() {
+    Widget bar(double width, double height) => Container(
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(6),
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(13),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                bar(120, 14),
+                const SizedBox(height: 8),
+                bar(double.infinity, 11),
+                const SizedBox(height: 6),
+                bar(160, 11),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

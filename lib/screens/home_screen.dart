@@ -26,6 +26,7 @@ import 'clique_live_activity_screen.dart';
 import '../services/socket_service.dart';
 import '../services/api_service.dart';
 import '../services/goal_progress.dart';
+import '../services/today_totals.dart';
 import '../services/units.dart';
 import '../services/activity_events.dart';
 import '../services/health_import.dart';
@@ -1305,31 +1306,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildDailySlide(HealthDataSummary health, List<dynamic> activities) {
-    final now = DateTime.now();
-    final todayActivities = activities.where((a) {
-      if (a is! Map) return false;
-      final at = DateTime.tryParse('${a['createdAt'] ?? ''}')?.toLocal();
-      return at != null &&
-          at.year == now.year &&
-          at.month == now.month &&
-          at.day == now.day;
-    }).toList();
-
-    var todayLoggedDistMeters = 0.0;
-    var todayLoggedCalories = 0;
-    for (final a in todayActivities) {
-      todayLoggedDistMeters += (a['distance'] as num?)?.toDouble() ?? 0;
-      todayLoggedCalories += (a['calories'] as num?)?.toInt() ?? 0;
-    }
-    final todayDistKm = health.todayDistanceKm > 0
-        ? health.todayDistanceKm
-        : (todayLoggedDistMeters / 1000.0);
-    final todayCalories = health.todayCalories > 0
-        ? health.todayCalories
-        : todayLoggedCalories;
-    final todayWorkouts = health.todayWorkoutsCount > 0
-        ? health.todayWorkoutsCount
-        : todayActivities.length;
+    // Workouts only (watch workouts included once imported), not the
+    // phone's all-day walking distance and active energy: next to a count of
+    // activities, those would pass for workout distance and calories.
+    final today = TodayTotals.fromActivities(activities);
+    final todayDistKm = today.distanceKm;
+    final todayCalories = today.calories;
+    final todayWorkouts = today.workouts;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1408,16 +1391,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildWeeklySlide(HealthDataSummary health, List<dynamic> activities) {
+    // This week's workouts, Monday on, for the same reason as the daily
+    // slide: the health store's weekly distance is every step walked.
     final logged = GoalProgress.weekToDateTotals(activities);
-    final workouts = health.weeklyWorkoutsCount > 0
-        ? health.weeklyWorkoutsCount
-        : logged.workouts;
-    final distanceKm = health.weeklyDistanceKm > 0
-        ? health.weeklyDistanceKm
-        : double.parse(logged.distanceKm.toStringAsFixed(2));
-    final calories = health.weeklyCalories > 0
-        ? health.weeklyCalories
-        : logged.calories;
+    final workouts = logged.workouts;
+    final distanceKm = logged.distanceKm;
+    final calories = logged.calories;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

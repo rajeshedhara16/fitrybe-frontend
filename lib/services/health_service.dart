@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:health/health.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'sleep_nights.dart';
 
 class HealthDataSummary {
   final int todaySteps;
@@ -113,9 +114,21 @@ class HealthService {
     }
 
     try {
-      final List<HealthDataAccess> permissions = List.filled(_types.length, HealthDataAccess.READ);
+      // One request, so iOS shows one Health sheet rather than two: the
+      // activity types this app needs, plus sleep and resting heart rate for
+      // insights.
+      final all = [..._types, ..._wellnessTypes];
+      final List<HealthDataAccess> permissions = List.filled(all.length, HealthDataAccess.READ);
       await _rememberAsked();
-      _isAuthorized = await _health.requestAuthorization(_types, permissions: permissions);
+      await _rememberWellnessAsked();
+      final granted = await _health.requestAuthorization(all, permissions: permissions);
+      // Health Connect answers for the whole list: declining sleep alone
+      // would read as "no access" and switch off steps too. Ask what was
+      // actually granted for the types the app depends on. iOS never says,
+      // so its answer stands.
+      _isAuthorized = defaultTargetPlatform == TargetPlatform.android
+          ? await _hasAll(_types)
+          : granted;
       if (_isAuthorized) {
         await fetchTodayHealthData();
       }
@@ -128,6 +141,168 @@ class HealthService {
   }
 
   static const _askedKey = 'health_access_requested';
+  static const _wellnessAskedKey = 'health_wellness_access_requested';
+
+  /// Sleep, stored as stages on iOS (core shows up as "light") and as
+  /// sessions, sometimes with stages, on Health Connect.
+  static List<HealthDataType> get _sleepTypes =>
+      defaultTargetPlatform == TargetPlatform.iOS
+          ? const [
+              HealthDataType.SLEEP_ASLEEP,
+              HealthDataType.SLEEP_LIGHT,
+              HealthDataType.SLEEP_DEEP,
+              HealthDataType.SLEEP_REM,
+              HealthDataType.SLEEP_IN_BED,
+            ]
+          : const [
+              HealthDataType.SLEEP_SESSION,
+              HealthDataType.SLEEP_ASLEEP,
+              HealthDataType.SLEEP_LIGHT,
+              HealthDataType.SLEEP_DEEP,
+              HealthDataType.SLEEP_REM,
+            ];
+
+  static const _restingTypes = [HealthDataType.RESTING_HEART_RATE];
+
+  /// Read for insights only. Kept apart from [_types] on purpose: someone who
+  /// allows steps but not sleep must keep every activity figure, and checking
+  /// both together would read as no access at all.
+  static List<HealthDataType> get _wellnessTypes =>
+      [..._sleepTypes, ..._restingTypes];
+
+  Future<void> _rememberWellnessAsked() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_wellnessAskedKey, true);
+  }
+
+  Future<bool> _wellnessAsked() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_wellnessAskedKey) == true;
+  }
+
+  Future<bool> _hasAll(List<HealthDataType> types) async {
+    try {
+      final has = await _health.hasPermissions(
+        types,
+        permissions: List.filled(types.length, HealthDataAccess.READ),
+      );
+      return has == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Whether [types] can be read without asking. Health Connect says so
+  /// outright. iOS never reveals read access, so there it is "asked before":
+  /// a denied read then simply comes back empty.
+  Future<bool> _canRead(List<HealthDataType> types) async {
+    if (kIsWeb) return false;
+    if (defaultTargetPlatform == TargetPlatform.android) return _hasAll(types);
+    return _wellnessAsked();
+  }
+
+  /// Whether the Insights section should offer to turn on sleep and resting
+  /// heart rate: never asked, and not already allowed. Offered once; after
+  /// that it is a setting in Health Connect or the Health app, not a nag.
+  Future<bool> shouldOfferWellnessAccess() async {
+    if (kIsWeb) return false;
+    if (await _wellnessAsked()) return false;
+    if (defaultTargetPlatform == TargetPlatform.android &&
+        await _hasAll(_wellnessTypes)) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Asks for sleep and resting heart rate, from a button the athlete pressed.
+  Future<bool> requestWellnessAccess() async {
+    if (kIsWeb) return false;
+    await _rememberWellnessAsked();
+    try {
+      final granted = await _health.requestAuthorization(
+        _wellnessTypes,
+        permissions: List.filled(_wellnessTypes.length, HealthDataAccess.READ),
+      );
+      return defaultTargetPlatform == TargetPlatform.android
+          ? await _hasAll(_restingTypes) || await _hasAll(_sleepTypes)
+          : granted;
+    } catch (e) {
+      debugPrint('HealthService: sleep and heart rate access failed: $e');
+      return false;
+    }
+  }
+
+  /// Each of the last [nights] nights, keyed by the morning it ended; see
+  /// [SleepNights] for how one source is picked when several recorded it.
+  /// Empty without access.
+  Future<Map<DateTime, SleepNight>> fetchNightlySleep({int nights = 14}) async {
+    if (!await _canRead(_sleepTypes)) return const {};
+    final now = DateTime.now();
+    try {
+      final points = await _health.getHealthDataFromTypes(
+        startTime: DateTime(now.year, now.month, now.day - nights, 18),
+        endTime: now,
+        types: _sleepTypes,
+      );
+      final samples = <SleepSample>[];
+      for (final p in points) {
+        final kind = switch (p.type) {
+          HealthDataType.SLEEP_SESSION => SleepKind.session,
+          HealthDataType.SLEEP_IN_BED => SleepKind.inBed,
+          HealthDataType.SLEEP_ASLEEP ||
+          HealthDataType.SLEEP_LIGHT ||
+          HealthDataType.SLEEP_DEEP ||
+          HealthDataType.SLEEP_REM =>
+            SleepKind.asleep,
+          _ => null,
+        };
+        if (kind == null) continue;
+        samples.add(SleepSample(
+          p.dateFrom.toLocal(),
+          p.dateTo.toLocal(),
+          kind,
+          // The app or device that recorded it, so one night is never built
+          // from a watch and a ring disagreeing with each other.
+          source: p.sourceId.isNotEmpty ? p.sourceId : p.sourceName,
+        ));
+      }
+      return SleepNights.perNight(samples, now: now, nights: nights);
+    } catch (e) {
+      debugPrint('HealthService: sleep unavailable: $e');
+      return const {};
+    }
+  }
+
+  /// Average resting heart rate for each of the last [days] days, keyed by
+  /// local midnight. A watch usually records one a day; more are averaged.
+  Future<Map<DateTime, double>> fetchRestingHeartRate({int days = 28}) async {
+    if (!await _canRead(_restingTypes)) return const {};
+    final now = DateTime.now();
+    try {
+      final points = await _health.getHealthDataFromTypes(
+        startTime: DateTime(now.year, now.month, now.day - days),
+        endTime: now,
+        types: _restingTypes,
+      );
+      final sums = <DateTime, (double, int)>{};
+      for (final p in points) {
+        final value = p.value;
+        if (value is! NumericHealthValue) continue;
+        final bpm = value.numericValue.toDouble();
+        if (bpm < 25 || bpm > 150) continue; // not a resting heart rate
+        final at = p.dateFrom.toLocal();
+        final day = DateTime(at.year, at.month, at.day);
+        final (sum, count) = sums[day] ?? (0.0, 0);
+        sums[day] = (sum + bpm, count + 1);
+      }
+      return {
+        for (final e in sums.entries) e.key: e.value.$1 / e.value.$2,
+      };
+    } catch (e) {
+      debugPrint('HealthService: resting heart rate unavailable: $e');
+      return const {};
+    }
+  }
 
   Future<void> _rememberAsked() async {
     final prefs = await SharedPreferences.getInstance();
@@ -246,6 +421,34 @@ class HealthService {
       default:
         return value.toDouble();
     }
+  }
+
+  /// Steps for each of the last [days] complete days, keyed by local
+  /// midnight. Days the store has nothing for are left out, so a phone left
+  /// in a drawer reads as no data rather than as a lazy day.
+  ///
+  /// Silent like every background read: without access it returns nothing.
+  Future<Map<DateTime, int>> fetchDailySteps({int days = 14}) async {
+    if (kIsWeb) return const {};
+    if (!await _checkAuthorized()) return const {};
+
+    final now = DateTime.now();
+    final result = <DateTime, int>{};
+    await Future.wait([
+      for (var i = 1; i <= days; i++)
+        () async {
+          // Calendar fields, not hours, so a clock change cannot shift a day.
+          final start = DateTime(now.year, now.month, now.day - i);
+          final end = DateTime(now.year, now.month, now.day - i + 1);
+          try {
+            final steps = await _health.getTotalStepsInInterval(start, end);
+            if (steps != null && steps > 0) result[start] = steps;
+          } catch (e) {
+            debugPrint('HealthService: steps for $start unavailable: $e');
+          }
+        }(),
+    ]);
+    return result;
   }
 
   Future<HealthDataSummary> fetchTodayHealthData() async {

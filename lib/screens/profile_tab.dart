@@ -743,15 +743,12 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
   }
 
   Widget _buildBentoGrid() {
-    return ValueListenableBuilder<HealthDataSummary>(
-      valueListenable: HealthService().healthNotifier,
-      builder: (context, health, _) {
-        // Prefer workouts recorded in-app; fall back to device health data.
-        // Device health data belongs to whoever holds the phone, so it may only
-        // stand in on your own profile, never on someone else's.
+    return Builder(
+      builder: (context) {
+        // Activities only. The phone's health distance is the day's walking,
+        // not activities, so it never stands in, not even while loading.
         final totalDistanceKm =
-            (_summary['totalDistanceKm'] as num?)?.toDouble() ??
-                (_isOwnProfile ? health.distanceKm : 0.0);
+            (_summary['totalDistanceKm'] as num?)?.toDouble() ?? 0.0;
         final totalWorkouts = (_summary['totalWorkouts'] as num?)?.toInt() ?? 0;
         final totalHours =
             (_summary['totalDurationHours'] as num?)?.toDouble() ?? 0;
@@ -780,14 +777,6 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
                             ),
                           ),
                         ],
-                      ),
-                      Text(
-                        _isOwnProfile ? '${health.steps} Steps Today' : '',
-                        style: GoogleFonts.hankenGrotesk(
-                          color: _accent,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
                       ),
                     ],
                   ),
