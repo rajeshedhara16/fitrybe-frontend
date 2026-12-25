@@ -20,7 +20,7 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with TickerProviderStateMixin {
-  static const _bg = Color(0xFF0C0F16);
+  static const _bg = Colors.black;
   static const _orange = Color(0xFFFE6A2B);
 
   late final AnimationController _drawCtrl; // ring sweep-in

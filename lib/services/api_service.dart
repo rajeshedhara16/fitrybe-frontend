@@ -1017,8 +1017,13 @@ class ApiService {
 
   // ── 9. USERS & SOCIAL GRAPH ────────────────────────────────────────────────
 
-  static Future<Map<String, dynamic>> getUserProfile(String userId) async {
+  /// A profile and its counts. With [throwOnError], a failed request throws
+  /// instead of coming back empty, so a screen can tell "no followers" from
+  /// "could not load".
+  static Future<Map<String, dynamic>> getUserProfile(String userId,
+      {bool throwOnError = false}) async {
     final res = await _client.get('/users/$userId');
+    if (throwOnError) return _ensureOk(res);
     if (res.statusCode >= 300) return const {};
     return _decodeMap(res);
   }
@@ -1097,6 +1102,47 @@ class ApiService {
     final res = await _client.post('/subscription/cancel');
     return _ensureOk(res);
   }
+
+  // ── CHALLENGES ─────────────────────────────────────────────────────────────
+  //
+  // ChallengeService is what screens use; these only carry the requests. All
+  // of them throw [ApiException] on failure.
+
+  static Future<List<Map<String, dynamic>>> getChallenges({String? trybeId}) async {
+    final res = await _client.get('/challenges${_query({'trybeId': trybeId})}');
+    if (res.statusCode >= 300) _ensureOk(res);
+    return _listOf(res, 'challenges');
+  }
+
+  /// `challenge` and its `leaderboard`, which every call below also answers with.
+  static Future<Map<String, dynamic>> getChallenge(String id) async =>
+      _ensureOk(await _client.get('/challenges/$id'));
+
+  static Future<Map<String, dynamic>> createChallenge(
+          Map<String, dynamic> challenge) async =>
+      _ensureOk(await _client.post('/challenges', body: challenge));
+
+  static Future<Map<String, dynamic>> updateChallenge(
+          String id, Map<String, dynamic> changes) async =>
+      _ensureOk(await _client.patch('/challenges/$id', body: changes));
+
+  static Future<void> deleteChallenge(String id) async =>
+      _ensureOk(await _client.delete('/challenges/$id'));
+
+  /// [dayOffsets] is the phone's minutes from UTC at each of the challenge's
+  /// midnights, so its days are this athlete's days.
+  static Future<Map<String, dynamic>> joinChallenge(
+          String id, List<int> dayOffsets) async =>
+      _ensureOk(await _client
+          .post('/challenges/$id/join', body: {'dayOffsets': dayOffsets}));
+
+  static Future<Map<String, dynamic>> leaveChallenge(String id) async =>
+      _ensureOk(await _client.delete('/challenges/$id/join'));
+
+  static Future<Map<String, dynamic>> setChallengeTimezone(
+          String id, List<int> dayOffsets) async =>
+      _ensureOk(await _client
+          .put('/challenges/$id/timezone', body: {'dayOffsets': dayOffsets}));
 
   static Future<Map<String, dynamic>> getAchievements() async {
     final res = await _client.get('/achievements');

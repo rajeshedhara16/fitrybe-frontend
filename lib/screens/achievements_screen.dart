@@ -18,7 +18,7 @@ class AchievementsScreen extends StatefulWidget {
 
 class _AchievementsScreenState extends State<AchievementsScreen> {
   final Color _accent = const Color(0xFFFF5722);
-  final Color _bg = const Color(0xFF08090C);
+  final Color _bg = Colors.black;
   final Color _cardBg = const Color(0xFF16181E);
 
   String _selectedFilter = 'all'; // 'all', 'unlocked', 'locked'
@@ -26,7 +26,7 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
   @override
   void initState() {
     super.initState();
-    AchievementBadgeArt.precache(AchievementData.visibleBadges.map((b) => b.id));
+    AchievementBadgeArt.precache(AchievementData.badges.map((b) => b.id));
     AchievementService().sync();
   }
 
@@ -227,7 +227,7 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
                 ),
 
                 // Categories & Badge Grids
-                ...AchievementData.visibleCategories.map((category) {
+                ...AchievementData.categories.map((category) {
                   var catBadges = allBadges.where((b) => b.cat == category.id).toList();
                   if (_selectedFilter == 'unlocked') {
                     catBadges = catBadges.where((b) => b.unlocked).toList();
@@ -240,7 +240,7 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
                   }
 
                   final catUnlocked = catBadges.where((b) => b.unlocked).length;
-                  final totalInCat = AchievementData.visibleBadges.where((b) => b.cat == category.id).length;
+                  final totalInCat = AchievementData.badges.where((b) => b.cat == category.id).length;
 
                   return SliverPadding(
                     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
@@ -570,7 +570,11 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
       _isDistance(badge) ? Units.distanceUnit : badge.unit;
 
   String _formatProgressText(AchievementBadge badge) {
-    if (badge.curTxt != null) return badge.curTxt!;
+    // Earned stays earned, wherever the figure stands today: a streak ends.
+    if (badge.unlocked && !badge.meets(badge.cur)) return 'Completed';
+    if (badge.isPace) {
+      return badge.cur > 0 ? 'Best ${Units.pace(badge.cur)}' : 'No 5 km run yet';
+    }
     final curStr = _shown(badge, badge.cur);
     final tgtStr = _shown(badge, badge.tgt);
     if (badge.unit.isNotEmpty) {
@@ -580,7 +584,12 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
   }
 
   String _formatRemainingText(AchievementBadge badge) {
-    if (badge.remTxt != null) return badge.remTxt!;
+    if (badge.isPace) {
+      if (badge.cur <= 0) return 'Run 5 km to set a pace';
+      final seconds =
+          ((Units.paceFrom(badge.cur) - Units.paceFrom(badge.tgt)) * 60).ceil();
+      return '${seconds < 1 ? 1 : seconds} s${Units.paceUnit} faster to unlock';
+    }
     final remStr = _shown(badge, badge.tgt - badge.cur);
     return '$remStr ${_label(badge)} remaining';
   }

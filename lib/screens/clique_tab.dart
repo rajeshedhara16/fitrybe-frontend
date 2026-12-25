@@ -9,12 +9,18 @@ import '../services/session_service.dart';
 import '../services/socket_service.dart';
 import '../services/units.dart';
 import '../services/when_format.dart';
+import '../widgets/card_parts.dart';
+import '../widgets/challenge_list.dart';
 import '../widgets/state_views.dart';
 import '../widgets/user_avatar.dart';
 
 class CliqueTab extends StatefulWidget {
   final ValueChanged<int>? onSubTabChanged;
-  const CliqueTab({super.key, this.onSubTabChanged});
+
+  /// 0 Activity, 1 Challenges, 2 Synergy.
+  final int initialSubTab;
+
+  const CliqueTab({super.key, this.onSubTabChanged, this.initialSubTab = 0});
 
   @override
   State<CliqueTab> createState() => _CliqueTabState();
@@ -25,12 +31,8 @@ class _CliqueTabState extends State<CliqueTab>
   final Color _accent = const Color(0xFFFF5722);
   final Color _cardBg = const Color(0xFF1E1E22);
 
-  /// Challenges have no backend yet, so the tab is kept out of the app rather
-  /// than showing an empty screen under its own heading. Everything for it is
-  /// still written below: set this to true when the feature lands.
-  static const bool _challengesEnabled = false;
-
-  int _activeSegmentTab = 0; // 0: Activity, 1: Challenges (hidden), 2: Synergy
+  // 0: Activity, 1: Challenges, 2: Synergy
+  late int _activeSegmentTab = widget.initialSubTab.clamp(0, 2);
   final String _selectedCategory = 'All';
 
   final Set<String> _joinedUpcomingIds = {};
@@ -344,6 +346,8 @@ class _CliqueTabState extends State<CliqueTab>
       color: _activeSegmentTab == 2 ? Colors.black : Colors.transparent,
       child: SingleChildScrollView(
         physics: const BouncingScrollPhysics(),
+        // Room to scroll clear of the glass nav bar.
+        padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -356,8 +360,7 @@ class _CliqueTabState extends State<CliqueTab>
                   Row(
                     children: [
                       Expanded(child: _buildSegmentItem(0, 'Activity')),
-                      if (_challengesEnabled)
-                        Expanded(child: _buildSegmentItem(1, 'Challenges')),
+                      Expanded(child: _buildSegmentItem(1, 'Challenges')),
                       Expanded(child: _buildSegmentItem(2, 'Synergy')),
                     ],
                   ),
@@ -373,7 +376,7 @@ class _CliqueTabState extends State<CliqueTab>
             // Conditional Content
             _activeSegmentTab == 0
                 ? _buildActivityTab()
-                : _activeSegmentTab == 1 && _challengesEnabled
+                : _activeSegmentTab == 1
                     ? _buildChallengesTab()
                     : _buildSynergyTabSection(),
           ],
@@ -561,7 +564,7 @@ class _CliqueTabState extends State<CliqueTab>
     final (String chipText, Color chipColor, IconData? chipIcon) = !iFinished
         ? ('ENDED', Colors.white38, null)
         : met == true
-            ? ('GOAL MET', const Color(0xFF4ADE80), Icons.check_rounded)
+            ? ('GOAL MET', CardStatusChip.success, Icons.check_rounded)
             : ('FINISHED', _accent, null);
 
     return GestureDetector(
@@ -592,7 +595,7 @@ class _CliqueTabState extends State<CliqueTab>
           children: [
             Row(
               children: [
-                _buildActivityIconTile(type, size: 44),
+                CardIconTile(_iconFor(type)),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -626,7 +629,7 @@ class _CliqueTabState extends State<CliqueTab>
                   ),
                 ),
                 const SizedBox(width: 8),
-                _buildStatusChip(chipText, chipColor, icon: chipIcon),
+                CardStatusChip(chipText, chipColor, icon: chipIcon),
               ],
             ),
             const SizedBox(height: 14),
@@ -687,43 +690,6 @@ class _CliqueTabState extends State<CliqueTab>
       ),
     );
   }
-
-  Widget _buildActivityIconTile(String type, {double size = 44}) => Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          color: _accent.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(size * 0.3),
-        ),
-        child: Icon(_iconFor(type), color: _accent, size: size * 0.5),
-      );
-
-  Widget _buildStatusChip(String text, Color color, {IconData? icon}) =>
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, color: color, size: 12),
-              const SizedBox(width: 3),
-            ],
-            Text(
-              text,
-              style: GoogleFonts.hankenGrotesk(
-                color: color,
-                fontSize: 9.5,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.6,
-              ),
-            ),
-          ],
-        ),
-      );
 
   Widget _buildStat(String label, String value) => Expanded(
         child: Column(
@@ -952,7 +918,7 @@ class _CliqueTabState extends State<CliqueTab>
           const SizedBox(height: 16),
           Row(
             children: [
-              _buildActivityIconTile(actType, size: 50),
+              CardIconTile(_iconFor(actType), size: 50),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -1299,23 +1265,9 @@ class _CliqueTabState extends State<CliqueTab>
               fontSize: 12.5,
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 24),
 
-          // Challenges are not part of the backend yet, so this stays an
-          // honest empty state instead of showing invented competitions.
-          EmptyStateView(
-            padding: const EdgeInsets.symmetric(vertical: 40),
-            icon: Icons.emoji_events_rounded,
-            title: 'No challenges yet',
-            message:
-                'Group challenges are coming soon. In the meantime, start a live Clique activity or chase your weekly goal.',
-            actionLabel: 'See live activities',
-            onAction: () {
-              HapticFeedback.selectionClick();
-              setState(() => _activeSegmentTab = 0);
-              widget.onSubTabChanged?.call(0);
-            },
-          ),
+          const ChallengeList(),
           const SizedBox(height: 100),
         ],
       ),

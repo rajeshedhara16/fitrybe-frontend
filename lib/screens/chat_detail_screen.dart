@@ -19,7 +19,6 @@ class ChatDetailScreen extends StatefulWidget {
   final String name;
   final String? avatar;
   final bool isTrybe;
-  final bool isOnline;
   final String? otherUserId;
   final String? trybeId;
 
@@ -29,7 +28,6 @@ class ChatDetailScreen extends StatefulWidget {
     required this.name,
     this.avatar,
     this.isTrybe = false,
-    this.isOnline = false,
     this.otherUserId,
     this.trybeId,
   });
@@ -40,7 +38,7 @@ class ChatDetailScreen extends StatefulWidget {
 
 class _ChatDetailScreenState extends State<ChatDetailScreen> {
   final Color _accent = const Color(0xFFFF5722);
-  final Color _bg = const Color(0xFF131316);
+  final Color _bg = Colors.black;
   final Color _cardBg = const Color(0xFF1E1E22);
 
   final TextEditingController _textController = TextEditingController();
@@ -806,48 +804,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                 ),
               ),
 
-            // Workout card message
-            if (type == 'workout') ...[
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: isMe ? Colors.black.withValues(alpha: 0.15) : Colors.black.withValues(alpha: 0.3),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.directions_run_rounded, color: Colors.white, size: 18),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            msg['workoutTitle'] ?? 'Shared Workout',
-                            style: GoogleFonts.hankenGrotesk(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13.5,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        _buildStatCol('DISTANCE', msg['distance'] ?? '10.0 km'),
-                        _buildStatCol('PACE', msg['pace'] ?? '5:00 /km'),
-                        _buildStatCol('TIME', msg['timeStr'] ?? '45m 00s'),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-
             const SizedBox(height: 4),
             Row(
               mainAxisSize: MainAxisSize.min,
@@ -862,7 +818,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                 ),
                 if (isMe) ...[
                   const SizedBox(width: 4),
-                  const Icon(Icons.done_all_rounded, color: Colors.white70, size: 12),
+                  const Icon(Icons.done_rounded, color: Colors.white70, size: 12),
                 ],
               ],
             ),
@@ -873,19 +829,4 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     );
   }
 
-  Widget _buildStatCol(String label, String val) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: GoogleFonts.hankenGrotesk(color: Colors.white38, fontSize: 9.5, fontWeight: FontWeight.bold),
-        ),
-        Text(
-          val,
-          style: GoogleFonts.hankenGrotesk(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
-        ),
-      ],
-    );
-  }
 }

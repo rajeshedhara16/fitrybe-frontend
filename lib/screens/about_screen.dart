@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../services/app_version.dart';
+
 /// About, with the legal links App Review expects to find inside the app.
 ///
 /// A privacy policy is not optional for anything that collects an account, and
@@ -12,7 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 class AboutScreen extends StatelessWidget {
   const AboutScreen({super.key});
 
-  static const Color _bg = Color(0xFF0B0B0D);
+  static const Color _bg = Colors.black;
   static const Color _cardBg = Color(0xFF1C1C1E);
   static const Color _accent = Color(0xFFFF5722);
 
@@ -27,11 +29,11 @@ class AboutScreen extends StatelessWidget {
 
   // ──────────────────────────────────────────────────────────────────────────
 
-  /// Kept in step with `version` in pubspec.yaml by hand. Reading it at runtime
-  /// would mean another plugin for one string.
-  static const String appVersion = '1.0.0';
+  /// Opens an email to the team. Shared with Help & Support in settings.
+  static Future<void> contactSupport(BuildContext context) =>
+      _open(context, 'mailto:$supportEmail');
 
-  Future<void> _open(BuildContext context, String url) async {
+  static Future<void> _open(BuildContext context, String url) async {
     final messenger = ScaffoldMessenger.of(context);
     final uri = Uri.parse(url);
 
@@ -103,11 +105,14 @@ class AboutScreen extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      'Version $appVersion',
-                      style: GoogleFonts.hankenGrotesk(
-                        color: Colors.white38,
-                        fontSize: 13,
+                    FutureBuilder<String>(
+                      future: AppVersion.load(),
+                      builder: (_, version) => Text(
+                        version.hasData ? 'Version ${version.data}' : '',
+                        style: GoogleFonts.hankenGrotesk(
+                          color: Colors.white38,
+                          fontSize: 13,
+                        ),
                       ),
                     ),
                   ],
@@ -140,7 +145,7 @@ class AboutScreen extends StatelessWidget {
                   icon: Icons.mail_outline_rounded,
                   label: 'Contact support',
                   trailingText: supportEmail,
-                  onTap: () => _open(context, 'mailto:$supportEmail'),
+                  onTap: () => contactSupport(context),
                   showDivider: false,
                 ),
               ]),

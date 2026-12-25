@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:google_fonts/google_fonts.dart';
 
+import '../screens/challenge_detail_screen.dart';
 import '../screens/chat_detail_screen.dart';
 import '../screens/clique_live_activity_screen.dart';
 import '../screens/messaging_screen.dart';
@@ -94,6 +95,14 @@ class NotificationRouter {
           MaterialPageRoute(
             builder: (_) => TrybeDetailScreen(trybeId: entityId, title: '', initialTab: 2),
           ),
+        );
+        return;
+
+      case 'CHALLENGE':
+        if (entityId == null) break;
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => ChallengeDetailScreen(challengeId: entityId)),
         );
         return;
 

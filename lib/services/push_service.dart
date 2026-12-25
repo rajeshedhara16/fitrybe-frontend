@@ -197,6 +197,7 @@ class PushService {
     'invites',
     'messages',
     'trybeEvents',
+    'challenges',
     'comments',
     'likes',
     'follows',
@@ -218,6 +219,7 @@ class PushService {
     'CLIQUE_INVITE': 'invites',
     'MESSAGE': 'messages',
     'TRYBE_EVENT': 'trybeEvents',
+    'CHALLENGE': 'challenges',
     'SYSTEM': null,
   };
 

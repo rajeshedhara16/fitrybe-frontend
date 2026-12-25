@@ -19,7 +19,7 @@ class CreateTrybeScreen extends StatefulWidget {
 
 class _CreateTrybeScreenState extends State<CreateTrybeScreen> {
   final Color _accent = const Color(0xFFFF5722);
-  final Color _bg = const Color(0xFF131316);
+  final Color _bg = Colors.black;
   final Color _cardBg = const Color(0xFF1E1E22);
 
   final TextEditingController _nameController = TextEditingController();
@@ -580,8 +580,8 @@ class _CreateTrybeScreenState extends State<CreateTrybeScreen> {
                               fontSize: 14,
                             ),
                           ),
-                          Text(
-                            '${m['location'] ?? 'Fitrybe community'}',
+                          if ('${m['location'] ?? ''}'.trim().isNotEmpty) Text(
+                            '${m['location'] ?? ''}'.trim(),
                             style: GoogleFonts.hankenGrotesk(
                               color: Colors.white38,
                               fontSize: 11,

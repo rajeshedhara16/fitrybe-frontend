@@ -20,7 +20,7 @@ class DeleteAccountScreen extends StatefulWidget {
 }
 
 class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
-  static const Color _bg = Color(0xFF0B0B0D);
+  static const Color _bg = Colors.black;
   static const Color _cardBg = Color(0xFF1C1C1E);
   static const Color _danger = Color(0xFFE53935);
 

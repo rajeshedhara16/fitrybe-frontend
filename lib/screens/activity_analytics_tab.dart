@@ -12,7 +12,7 @@ import '../services/units.dart';
 import '../services/health_service.dart';
 import '../services/activity_events.dart';
 import '../services/health_import.dart';
-import '../services/today_totals.dart';
+import '../services/activity_totals.dart';
 import '../services/activity_insights.dart';
 import '../services/sleep_nights.dart';
 import '../models/activity_kinds.dart';
@@ -213,7 +213,9 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
         // Always scrollable, so a pull works even when everything fits.
         physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics()),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        // The bottom adds room to scroll clear of the glass nav bar.
+        padding: EdgeInsets.fromLTRB(
+            20, 16, 20, 16 + MediaQuery.paddingOf(context).bottom),
         child: _buildContent(),
       ),
     );
@@ -251,8 +253,8 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
             const SizedBox(height: 16),
           ],
 
-          // Summary Metrics Grid
-          _buildSummaryGrid(),
+          // The month the calendar below is on.
+          _buildMonthSummary(),
           const SizedBox(height: 24),
 
           // Section 1: Activity Calendar & Sidebar Stats
@@ -329,99 +331,225 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
         ),
       );
 
-  Widget _buildSummaryGrid() {
-    return ValueListenableBuilder<HealthDataSummary>(
-      valueListenable: HealthService().healthNotifier,
-      builder: (context, health, _) {
-        final summary = _analyticsData?['summary'] as Map<String, dynamic>?;
-        final int backendWorkouts = summary?['totalWorkouts'] ?? 0;
+  /// One card for the month the calendar below is on: activities, active
+  /// time, distance and calories. Stepping the calendar to another month
+  /// shows that month here, so the two always agree.
+  Widget _buildMonthSummary() {
+    final activities =
+        _analyticsData?['recentActivities'] as List<dynamic>? ?? const [];
+    final totals = ActivityTotals.forMonth(
+      activities,
+      year: _selectedYear,
+      month: _selectedMonth,
+    );
+    final now = DateTime.now();
+    final isThisMonth =
+        _selectedYear == now.year && _selectedMonth == now.month;
+    final monthName = _selectedYear == now.year
+        ? _months[_selectedMonth - 1]
+        : '${_months[_selectedMonth - 1]} $_selectedYear';
 
-        // Workouts only, watch workouts included once imported. Not the
-        // phone's all-day walking distance and active energy, which would
-        // pass for workout figures here.
-        final today = TodayTotals.fromActivities(
-          _analyticsData?['recentActivities'] as List<dynamic>? ?? const [],
-        );
-        final int todayWorkouts = today.workouts;
+    final hours = totals.activeMinutes ~/ 60;
+    final minutes = totals.activeMinutes % 60;
+    final List<(String, String)> time = hours == 0
+        ? [('$minutes', 'm')]
+        : [('$hours', 'h'), if (minutes > 0) (' $minutes', 'm')];
 
-        final String durationStr = today.activeMinutes >= 60
-            ? '${(today.activeMinutes / 60).toStringAsFixed(1)}h'
-            : '${today.activeMinutes}m';
+    final distance = Units.fromKm(totals.distanceKm);
 
-        return GridView.count(
-          crossAxisCount: 2,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          crossAxisSpacing: 12,
-          mainAxisSpacing: 12,
-          childAspectRatio: 2.2,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            _buildSummaryCard('Activities', '$todayWorkouts', ''),
-            _buildSummaryCard('Total Workouts', '$backendWorkouts', ''),
-            _buildSummaryCard('Active Time', durationStr, ''),
-            _buildSummaryCard('Calories', '${today.calories}', ' kcal'),
-            _buildSummaryCard('Distance',
-                Units.fromKm(today.distanceKm).toStringAsFixed(1),
-                ' ${Units.distanceUnit}'),
+            Expanded(
+              child: Text(
+                isThisMonth ? 'This month' : monthName,
+                style: GoogleFonts.hankenGrotesk(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            Text(
+              isThisMonth ? monthName : 'Monthly summary',
+              style: GoogleFonts.hankenGrotesk(
+                color: Colors.white38,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ],
-        );
-      },
+        ),
+        const SizedBox(height: 12),
+        Container(
+          decoration: BoxDecoration(
+            color: _cardBg.withValues(alpha: 0.7),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+          ),
+          child: Column(
+            children: [
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _buildMonthStat(
+                        icon: Icons.bolt_rounded,
+                        label: 'Activities',
+                        parts: [('${totals.workouts}', '')],
+                      ),
+                    ),
+                    _buildMonthStatDivider(vertical: true),
+                    Expanded(
+                      child: _buildMonthStat(
+                        icon: Icons.timer_outlined,
+                        label: 'Active time',
+                        parts: time,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              _buildMonthStatDivider(vertical: false),
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _buildMonthStat(
+                        icon: Icons.route_rounded,
+                        label: 'Distance',
+                        parts: [
+                          (
+                            distance >= 100
+                                ? distance.round().toString()
+                                : distance.toStringAsFixed(1),
+                            ' ${Units.distanceUnit}'
+                          ),
+                        ],
+                      ),
+                    ),
+                    _buildMonthStatDivider(vertical: true),
+                    Expanded(
+                      child: _buildMonthStat(
+                        icon: Icons.local_fire_department_rounded,
+                        label: 'Calories',
+                        parts: [(_groupThousands(totals.calories), ' kcal')],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _buildSummaryCard(String label, String value, String unit) {
-    return Container(
-      height: 72,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: _cardBg.withValues(alpha: 0.7),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
-      ),
+  /// One figure in the month card. [parts] are (number, unit) pairs, so
+  /// "1h 25m" keeps its numbers large and its units small.
+  Widget _buildMonthStat({
+    required IconData icon,
+    required String label,
+    required List<(String, String)> parts,
+  }) {
+    final key = '$label|$_selectedYear-$_selectedMonth|'
+        '${parts.map((p) => p.$1 + p.$2).join()}';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 16, 14, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(
-            label.toUpperCase(),
-            style: GoogleFonts.hankenGrotesk(
-              color: Colors.white54,
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.8,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: RichText(
-              text: TextSpan(
-                style: GoogleFonts.hankenGrotesk(
-                  color: _accent,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
+          Row(
+            children: [
+              Icon(icon, size: 15, color: _accent),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.hankenGrotesk(
+                    color: Colors.white54,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                  ),
                 ),
-                children: [
-                  TextSpan(text: value),
-                  if (unit.isNotEmpty)
-                    TextSpan(
-                      text: unit,
-                      style: GoogleFonts.hankenGrotesk(
-                        fontSize: 11,
-                        fontWeight: FontWeight.normal,
-                        color: Colors.white60,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // A quick cross-fade when the calendar moves to another month.
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            switchInCurve: Curves.easeOut,
+            switchOutCurve: Curves.easeIn,
+            layoutBuilder: (current, previous) => Stack(
+              alignment: Alignment.centerLeft,
+              children: [...previous, ?current],
+            ),
+            child: FittedBox(
+              key: ValueKey(key),
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    for (final (number, unit) in parts) ...[
+                      TextSpan(
+                        text: number,
+                        style: GoogleFonts.hankenGrotesk(
+                          color: Colors.white,
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          height: 1.1,
+                        ),
                       ),
-                    ),
-                ],
+                      if (unit.isNotEmpty)
+                        TextSpan(
+                          text: unit,
+                          style: GoogleFonts.hankenGrotesk(
+                            color: Colors.white54,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+                maxLines: 1,
               ),
             ),
           ),
         ],
       ),
     );
+  }
+
+  Widget _buildMonthStatDivider({required bool vertical}) => Container(
+        width: vertical ? 1 : null,
+        height: vertical ? null : 1,
+        margin: vertical
+            ? const EdgeInsets.symmetric(vertical: 14)
+            : const EdgeInsets.symmetric(horizontal: 18),
+        color: Colors.white.withValues(alpha: 0.06),
+      );
+
+  /// 12480 → "12,480".
+  static String _groupThousands(int value) {
+    final digits = value.abs().toString();
+    final out = StringBuffer(value < 0 ? '-' : '');
+    for (var i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0) out.write(',');
+      out.write(digits[i]);
+    }
+    return out.toString();
   }
 
   void _showDayDetailModal(BuildContext context, int day, int month, int year) {
@@ -1020,10 +1148,9 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
             final double activePct = daysInMonth > 0 ? (activeDaysCount / daysInMonth) : 0.0;
             final int activePctInt = (activePct * 100).round();
 
-            // The streak counts consecutive days that met the goal, and runs
-            // across month boundaries — the old version restarted the count at
-            // Counts consecutive days with training, and runs across month
-            // boundaries — the old version restarted at the first of the month.
+            // Consecutive days with at least one activity, goals or not. Today
+            // counts as still alive until it ends. Runs across month
+            // boundaries; each goal keeps its own streak on its card.
             final int currentStreak = GoalProgress.currentStreak(loggedDays);
             final int longestStreak = GoalProgress.longestStreak(loggedDays);
 
@@ -1291,7 +1418,7 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      'Set a daily, weekly or monthly goal to start a streak.',
+                      'Set a daily, weekly or monthly goal and track your progress towards it.',
                       style: GoogleFonts.hankenGrotesk(
                         color: Colors.white70,
                         fontSize: 13,

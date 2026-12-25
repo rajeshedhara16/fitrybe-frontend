@@ -5,7 +5,7 @@ class AppTheme {
   // Brand Colors from HTML Custom Tailwind Config
   static const Color primaryOrange = Color(0xFFFF5722); // primary-container / brand color
   static const Color primaryLight = Color(0xFFFFB5A0); // primary
-  static const Color darkBackground = Color(0xFF131316); // background / surface
+  static const Color darkBackground = Color(0xFF000000); // app background: black
   static const Color surfaceContainer = Color(0xFF1F1F22); // surface-container
   static const Color borderGray = Color(0xFF353438); // surface-container-highest / outline
   static const Color textPrimary = Color(0xFFE4E1E6); // on-background / on-surface

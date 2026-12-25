@@ -26,7 +26,7 @@ class _RecordScreenState extends State<RecordScreen>
   // ── Colors ──────────────────────────────────────────────────────────────────
   final Color _accent = const Color(0xFFFF5722);
   final Color _cardBg = const Color(0xFF1A1A1E);
-  final Color _bg = const Color(0xFF0F0F12);
+  final Color _bg = Colors.black;
 
   // ── Activity selection ───────────────────────────────────────────────────────
   String _selectedActivityName = 'Walking';

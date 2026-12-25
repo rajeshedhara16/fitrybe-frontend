@@ -19,7 +19,7 @@ class UnitsScreen extends StatefulWidget {
 }
 
 class _UnitsScreenState extends State<UnitsScreen> {
-  static const Color _bg = Color(0xFF0B0B0D);
+  static const Color _bg = Colors.black;
   static const Color _cardBg = Color(0xFF1C1C1E);
   static const Color _accent = Color(0xFFFF5722);
 

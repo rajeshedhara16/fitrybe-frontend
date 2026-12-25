@@ -15,7 +15,7 @@ class CustomizeGoalScreen extends StatefulWidget {
 class _CustomizeGoalScreenState extends State<CustomizeGoalScreen> {
   final Color _accent = const Color(0xFFFF5722);
   final Color _cardBg = const Color(0xFF1F1F22);
-  final Color _bg = const Color(0xFF131316);
+  final Color _bg = Colors.black;
 
   // Activity models
   late List<Map<String, dynamic>> _carouselActivities;

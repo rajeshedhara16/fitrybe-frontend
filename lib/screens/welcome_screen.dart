@@ -4,12 +4,12 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'auth_screens.dart';
 
 class SlideData {
-  final String imageUrl;
+  final String image;
   final String topText;
   final String bottomText;
 
   const SlideData({
-    required this.imageUrl,
+    required this.image,
     required this.topText,
     required this.bottomText,
   });
@@ -17,22 +17,22 @@ class SlideData {
 
 const List<SlideData> _slides = [
   SlideData(
-    imageUrl: 'https://lh3.googleusercontent.com/aida-public/AB6AXuBSd0rXxt8GHv-Q01707zsHFQAuI1ALEnvWFQ9dXFXnJ6p3oX35X5QQpIOPkh9tqD346Sw8HkV3GVqz-QDHgkusK159R_w_vSe0AxhSyq2GRLPtt_GFbQJlKDgVzlV-RtLWwZolBHPGBUbCCr47GR83ThHq0CyQGCGqeiNJPqhZnq8hYzVRg78KsoCIFJU7Er3kJcaVBOxf2X-SakUL6fMWLc-pSTr2O1LW8ug-a7dvoE1SsV_XbpGQ=w1200',
+    image: 'assets/images/welcome_1.jpg',
     topText: 'MOVE',
     bottomText: 'TOGETHER',
   ),
   SlideData(
-    imageUrl: 'https://lh3.googleusercontent.com/aida-public/AB6AXuDyqgWQlDw1nMRG6EDTVxMDeH0eOe8r4kXBJ0fWBZmYUed5-6lDDPOxhiYriWkGA_1G9o90BeFU0PKebULY5KVAk4YHZK9pxM4aFU94jK225Tptdz7uUNKlNrX9kRuNreggew2XMzmydam6cOBnQlL-oQ7EcINyvx-X-rRR9Cl2E7u79XlwEcxlw-jM9Vgi7KzrqzlnPmbcmBNsFU6G27iHo2xfYS9i7KB4fHaRg96JJMmnoUz_JJqk=w1200',
+    image: 'assets/images/welcome_2.jpg',
     topText: 'ACHIEVE',
     bottomText: 'MORE',
   ),
   SlideData(
-    imageUrl: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAG-I53lPR_TQCxt3QpPlZQ7G_4ag7mXlEOSRY6CjxcBW3KPwOGwf9CgSC0B8MdgOeJTqD7JWgS9c8Ynd0mIXglk1Kts3VbUjzU5QnuqnoluPZHx_ZuydGWeiuMsS1A4UsSZd3-13ZFbOFq1D_MAxGpzA_neNrbvwszKQk3HJoiIbj-TLroG3pNEbrWzr3H0AMLzpPJrbGKAwr7EVJd5UxZ5EZ2h-BqCnHyerjEycv3N-diXxcpq8Lu=w1200',
+    image: 'assets/images/welcome_3.jpg',
     topText: 'FIND YOUR',
     bottomText: 'TRYBE',
   ),
   SlideData(
-    imageUrl: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAnWKP9VdFd4mjBTFmwQTeQu0dic1hQONcaIHWwxWPUuT_SIy30pAqlOyrY3Pp6viutD6l9FVamL-ukyzZuwB3Y60NQmYBK61WFKMvH9q5fi0DksF77RBA62aUWjp5pEAq0aSqFkoeG0EXebJt5jWQTNigdR6vrDcu9bMFRF5CxWsfNLEqewGBi8rfbYh2po1jktucknCBbFIvJqjUoxCIXwFA_IINcrR51BG3Gqt1bqAS-TMKEjMA2=w1200',
+    image: 'assets/images/welcome_4.jpg',
     topText: 'PUSH YOUR',
     bottomText: 'LIMITS',
   ),
@@ -75,14 +75,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> with SingleTickerProvider
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Precache network images for smooth slide transitions without visual flicker
+    // Loaded ahead, so slides fade into each other without a flicker.
     for (var slide in _slides) {
       precacheImage(
-        NetworkImage(slide.imageUrl),
+        AssetImage(slide.image),
         context,
-        onError: (error, stack) {
-          // Suppress network errors during tests/offline
-        },
       );
     }
   }
@@ -108,8 +105,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> with SingleTickerProvider
                   child: child,
                 );
               },
-              child: Image.network(
-                _slides[_currentSlide].imageUrl,
+              child: Image.asset(
+                _slides[_currentSlide].image,
                 key: ValueKey<int>(_currentSlide),
                 fit: BoxFit.cover,
                 width: double.infinity,

@@ -26,7 +26,7 @@ class EditTrybeScreen extends StatefulWidget {
 
 class _EditTrybeScreenState extends State<EditTrybeScreen> {
   static const Color _accent = Color(0xFFFF5722);
-  static const Color _bg = Color(0xFF131316);
+  static const Color _bg = Colors.black;
   static const Color _cardBg = Color(0xFF1E1E22);
 
   late final TextEditingController _name;

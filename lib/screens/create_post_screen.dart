@@ -6,7 +6,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 import '../services/api_service.dart';
+import '../models/trybe_activity_options.dart';
 import '../services/session_service.dart';
+import '../services/units.dart';
 import '../widgets/user_avatar.dart';
 
 class CreatePostScreen extends StatefulWidget {
@@ -22,7 +24,21 @@ class CreatePostScreen extends StatefulWidget {
   final String? trybeId;
   final String? trybeName;
 
-  const CreatePostScreen({super.key, this.activity, this.trybeId, this.trybeName});
+  /// What the caption starts with, for something being shared rather than
+  /// written from scratch. It can be edited like any other.
+  final String? initialCaption;
+
+  /// Which kind of post is chosen to begin with.
+  final String? initialType;
+
+  const CreatePostScreen({
+    super.key,
+    this.activity,
+    this.trybeId,
+    this.trybeName,
+    this.initialCaption,
+    this.initialType,
+  });
 
   @override
   State<CreatePostScreen> createState() => _CreatePostScreenState();
@@ -33,7 +49,7 @@ class _CreatePostScreenState extends State<CreatePostScreen>
   // ── Theme ──────────────────────────────────────────────────────────────────
   final Color _accent = const Color(0xFFFF5722);
   final Color _cardBg = const Color(0xFF1F1F22);
-  final Color _bg = const Color(0xFF131316);
+  final Color _bg = Colors.black;
 
   // ── Caption ────────────────────────────────────────────────────────────────
   final TextEditingController _captionController = TextEditingController();
@@ -80,6 +96,10 @@ class _CreatePostScreenState extends State<CreatePostScreen>
     if (widget.activity != null) {
       _selectedPostType = 'Activity';
     }
+    if (_postTypes.any((t) => t['label'] == widget.initialType)) {
+      _selectedPostType = widget.initialType!;
+    }
+    _captionController.text = widget.initialCaption ?? '';
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _captionFocusNode.requestFocus();
     });
@@ -673,8 +693,7 @@ class _CreatePostScreenState extends State<CreatePostScreen>
   /// will show alongside the caption.
   Widget _buildTaggedActivityCard() {
     final activity = widget.activity!;
-    final distanceKm =
-        ((activity['distance'] as num?)?.toDouble() ?? 0) / 1000;
+    final metres = (activity['distance'] as num?) ?? 0;
     final durationSeconds = (activity['duration'] as num?)?.toInt() ?? 0;
     final minutes = durationSeconds ~/ 60;
     final seconds = durationSeconds % 60;
@@ -696,7 +715,7 @@ class _CreatePostScreenState extends State<CreatePostScreen>
               color: _accent.withValues(alpha: 0.15),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(Icons.directions_run_rounded, color: _accent, size: 22),
+            child: Icon(activityIconFor(activity['type'] as String?), color: _accent, size: 22),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -716,8 +735,7 @@ class _CreatePostScreenState extends State<CreatePostScreen>
                 const SizedBox(height: 2),
                 Text(
                   [
-                    if (distanceKm > 0)
-                      '${distanceKm.toStringAsFixed(2)} km',
+                    if (metres > 0) Units.distance(metres),
                     '$minutes:${seconds.toString().padLeft(2, '0')}',
                     if (calories > 0) '$calories kcal',
                   ].join('  •  '),

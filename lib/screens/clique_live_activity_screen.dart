@@ -50,7 +50,7 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
   final Color _accent = const Color(0xFFFF5722);
   final Color _cardBg = const Color(0xFF1F1F22);
   final Color _surfaceHigh = const Color(0xFF2A2A2D);
-  final Color _bg = const Color(0xFF0F0F12);
+  final Color _bg = Colors.black;
 
   // Activity config
   String _selectedActivityName = 'Morning Trail Run';
@@ -2368,8 +2368,8 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-                        subtitle: Text(
-                          '${f['location'] ?? 'Fitrybe athlete'}',
+                        subtitle: '${f['location'] ?? ''}'.trim().isEmpty ? null : Text(
+                          '${f['location'] ?? ''}'.trim(),
                           style: GoogleFonts.hankenGrotesk(
                             color: Colors.white54,
                             fontSize: 12,

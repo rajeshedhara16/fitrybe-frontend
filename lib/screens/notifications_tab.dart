@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'challenge_detail_screen.dart';
 import 'clique_live_activity_screen.dart';
 import 'post_detail_screen.dart';
 import 'trybe_detail_screen.dart';
@@ -15,6 +16,7 @@ enum _NotifType {
   followRequest,
   trybeInvite,
   trybeEvent,
+  challenge,
   cliqueInvite,
   achievement,
   liveActivity,
@@ -175,6 +177,7 @@ class _NotificationsTabState extends State<NotificationsTab> {
         'FOLLOW' => _NotifType.follow,
         'TRYBE_INVITE' => _NotifType.trybeInvite,
         'TRYBE_EVENT' => _NotifType.trybeEvent,
+        'CHALLENGE' => _NotifType.challenge,
         'ACHIEVEMENT' => _NotifType.achievement,
         'CLIQUE_INVITE' => _NotifType.cliqueInvite,
         'CLIQUE_START' => _NotifType.liveActivity,
@@ -313,7 +316,7 @@ class _NotificationsTabState extends State<NotificationsTab> {
 
   /// Opens what the notification is about. Likes and comments land on the
   /// post, and on the exact comment when the notification recorded one. A new
-  /// Trybe event opens that Trybe's Events tab. Other kinds keep their old
+  /// Trybe event opens that Trybe's Events tab, and a challenge opens itself. Other kinds keep their old
   /// behaviour of simply marking themselves read.
   Future<void> _open(_NotificationItem item) async {
     _markRead(item);
@@ -328,6 +331,15 @@ class _NotificationsTabState extends State<NotificationsTab> {
         MaterialPageRoute(
           builder: (_) => TrybeDetailScreen(trybeId: entityId, title: '', initialTab: 2),
         ),
+      );
+      return;
+    }
+
+    if (item.apiType == 'CHALLENGE') {
+      HapticFeedback.selectionClick();
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => ChallengeDetailScreen(challengeId: entityId)),
       );
       return;
     }
@@ -392,6 +404,8 @@ class _NotificationsTabState extends State<NotificationsTab> {
       child: SingleChildScrollView(
       physics: const BouncingScrollPhysics(
           parent: AlwaysScrollableScrollPhysics()),
+      // Room to scroll clear of the glass nav bar.
+      padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20.0),
         child: Column(
@@ -496,6 +510,8 @@ class _NotificationsTabState extends State<NotificationsTab> {
         return (icon: Icons.group_add_rounded, color: const Color(0xFFFFB300));
       case _NotifType.trybeEvent:
         return (icon: Icons.event_rounded, color: const Color(0xFF4DB6AC));
+      case _NotifType.challenge:
+        return (icon: Icons.emoji_events_rounded, color: const Color(0xFFFFB300));
       case _NotifType.cliqueInvite:
         return (icon: Icons.bolt_rounded, color: const Color(0xFFFF5722));
       case _NotifType.achievement:

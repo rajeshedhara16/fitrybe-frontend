@@ -25,8 +25,9 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final Color _accent = const Color(0xFFFF5722);
-  final Color _cardBg = const Color(0xFF1F1F22);
-  final Color _pageBg = const Color(0xFF131316);
+  // The same depth as the cards on the main tabs (#1F1F22 at 70% on black).
+  final Color _cardBg = const Color(0xFF161618);
+  final Color _pageBg = Colors.black;
 
   @override
   Widget build(BuildContext context) {
@@ -177,16 +178,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _buildSettingsTile(
                   icon: Icons.help_outline_rounded,
                   title: 'Help & Support',
-                  subtitle: 'FAQ, contact team, or report an issue',
+                  subtitle: 'Contact the team or report an issue',
                   onTap: () {
                     HapticFeedback.lightImpact();
-                    _showComingSoon('Support page coming soon.');
+                    AboutScreen.contactSupport(context);
                   },
                 ),
                 _buildSettingsTile(
                   icon: Icons.info_outline_rounded,
                   title: 'About FiTrybe',
-                  subtitle: 'Version 1.0.0 · Terms & Privacy Policy',
+                  subtitle: 'Version, terms and privacy policy',
                   onTap: () {
                     HapticFeedback.lightImpact();
                     Navigator.push(
@@ -515,18 +516,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             decoration: TextDecoration.underline,
             decorationColor: Colors.white24,
           ),
-        ),
-      ),
-    );
-  }
-
-  void _showComingSoon(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: const Color(0xFF1F1F22),
-        content: Text(
-          message,
-          style: GoogleFonts.hankenGrotesk(color: Colors.white70),
         ),
       ),
     );

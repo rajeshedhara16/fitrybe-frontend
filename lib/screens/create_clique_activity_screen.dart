@@ -19,7 +19,7 @@ class CreateCliqueActivityScreen extends StatefulWidget {
 class _CreateCliqueActivityScreenState
     extends State<CreateCliqueActivityScreen> {
   // ─── Theme ───────────────────────────────────────────────────────────────
-  static const Color _bg = Color(0xFF131316);
+  static const Color _bg = Colors.black;
   static const Color _surface = Color(0xFF1F1F22);
   static const Color _surfaceHigh = Color(0xFF2A2A2D);
   static const Color _surfaceHighest = Color(0xFF353438);
@@ -1160,8 +1160,8 @@ class _CreateCliqueActivityScreenState
           fontWeight: FontWeight.bold,
         ),
       ),
-      subtitle: Text(
-        '${friend['location'] ?? 'Fitrybe athlete'}',
+      subtitle: '${friend['location'] ?? ''}'.trim().isEmpty ? null : Text(
+        '${friend['location'] ?? ''}'.trim(),
         style: GoogleFonts.hankenGrotesk(color: Colors.white54, fontSize: 12),
       ),
       trailing: GestureDetector(

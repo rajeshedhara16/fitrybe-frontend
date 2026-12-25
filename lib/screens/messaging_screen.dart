@@ -19,7 +19,7 @@ class MessagingScreen extends StatefulWidget {
 
 class _MessagingScreenState extends State<MessagingScreen> with SingleTickerProviderStateMixin {
   final Color _accent = const Color(0xFFFF5722);
-  final Color _bg = const Color(0xFF131316);
+  final Color _bg = Colors.black;
   final Color _cardBg = const Color(0xFF1E1E22);
 
   final TextEditingController _searchController = TextEditingController();
@@ -90,7 +90,6 @@ class _MessagingScreenState extends State<MessagingScreen> with SingleTickerProv
           : (isTrybe && senderName.isNotEmpty ? '$senderName: $text' : text),
       'time': _relativeTime(last['createdAt'] ?? raw['updatedAt']),
       'unread': (raw['unreadCount'] as num?)?.toInt() ?? 0,
-      'isOnline': false,
     };
   }
 
@@ -121,7 +120,6 @@ class _MessagingScreenState extends State<MessagingScreen> with SingleTickerProv
           name: chatData['name'],
           avatar: chatData['avatar'] as String?,
           isTrybe: chatData['type'] == 'trybe',
-          isOnline: chatData['isOnline'] ?? false,
           otherUserId: chatData['userId'] as String?,
           trybeId: chatData['trybeId'] as String?,
         ),
@@ -313,8 +311,8 @@ class _MessagingScreenState extends State<MessagingScreen> with SingleTickerProv
                                         style: GoogleFonts.hankenGrotesk(
                                             color: Colors.white,
                                             fontWeight: FontWeight.w600)),
-                                    subtitle: Text(
-                                      '${user['location'] ?? 'Fitrybe community'}',
+                                    subtitle: '${user['location'] ?? ''}'.trim().isEmpty ? null : Text(
+                                      '${user['location'] ?? ''}'.trim(),
                                       style: GoogleFonts.hankenGrotesk(
                                           color: Colors.white38, fontSize: 12),
                                     ),
@@ -420,7 +418,9 @@ class _MessagingScreenState extends State<MessagingScreen> with SingleTickerProv
                                             color: Colors.white,
                                             fontWeight: FontWeight.w600)),
                                     subtitle: Text(
-                                      '${trybe['memberCount'] ?? 0} members',
+                                      trybe['memberCount'] == 1
+                                          ? '1 member'
+                                          : '${trybe['memberCount'] ?? 0} members',
                                       style: GoogleFonts.hankenGrotesk(
                                           color: Colors.white38, fontSize: 12),
                                     ),

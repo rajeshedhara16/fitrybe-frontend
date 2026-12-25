@@ -11,10 +11,13 @@ import 'user_profile_screen.dart';
 import 'post_detail_screen.dart';
 
 import '../services/api_service.dart';
+import '../services/challenge_service.dart';
 import '../services/session_service.dart';
 import '../services/units.dart';
 import '../services/when_format.dart';
 import '../widgets/post_options_sheet.dart';
+import '../widgets/challenge_list.dart';
+import '../widgets/challenge_sheet.dart';
 import '../widgets/state_views.dart';
 import '../widgets/trybe_event_sheet.dart';
 import '../widgets/trybe_invite_sheet.dart';
@@ -34,8 +37,8 @@ class TrybeDetailScreen extends StatefulWidget {
   final String location;
   final bool isJoined;
 
-  /// 0 Feed, 1 Leaderboard, 2 Events, 3 Members. An event notification opens
-  /// straight onto Events.
+  /// 0 Feed, 1 Leaderboard, 2 Events, 3 Members, 4 Challenges. An event
+  /// notification opens straight onto Events.
   final int initialTab;
 
   const TrybeDetailScreen({
@@ -56,7 +59,7 @@ class TrybeDetailScreen extends StatefulWidget {
 
 class _TrybeDetailScreenState extends State<TrybeDetailScreen> {
   final Color _accent = const Color(0xFFFF5722);
-  final Color _bg = const Color(0xFF0F0F12);
+  final Color _bg = Colors.black;
   final Color _cardBg = const Color(0xFF1B1B1E);
 
   late bool _isJoined;
@@ -91,7 +94,7 @@ class _TrybeDetailScreenState extends State<TrybeDetailScreen> {
   void initState() {
     super.initState();
     _isJoined = widget.isJoined;
-    _activeSubTab = widget.initialTab.clamp(0, 3);
+    _activeSubTab = widget.initialTab.clamp(0, 4);
     _load();
   }
 
@@ -345,6 +348,8 @@ class _TrybeDetailScreenState extends State<TrybeDetailScreen> {
           : 'Could not leave this Trybe. Please try again.');
       return;
     }
+    // Which challenges can be joined changes with it, here and elsewhere.
+    ChallengeService.changed.value++;
     // A private Trybe is hidden from non-members, so there is nothing left to
     // show once you leave it.
     if (!join && _trybe?['isPublic'] == false) {
@@ -392,13 +397,14 @@ class _TrybeDetailScreenState extends State<TrybeDetailScreen> {
     final sure = await _confirm(
       title: 'Delete $_displayTitle?',
       message:
-          'Everyone loses access to this Trybe and its events. Members keep their own posts and workouts. This cannot be undone.',
+          'Everyone loses access to this Trybe, its events and its challenges. Members keep their own posts and workouts. This cannot be undone.',
       confirmLabel: 'Delete',
       destructive: true,
     );
     if (!sure || !mounted) return;
     try {
       await ApiService.deleteTrybe(id);
+      ChallengeService.changed.value++;
       if (!mounted) return;
       _snack('$_displayTitle was deleted.');
       Navigator.pop(context, true);
@@ -434,7 +440,7 @@ class _TrybeDetailScreenState extends State<TrybeDetailScreen> {
         (
           _isMuted ? Icons.notifications_active_outlined : Icons.notifications_off_outlined,
           _isMuted ? 'Unmute notifications' : 'Mute notifications',
-          _isMuted ? 'Get notified about new events again' : 'No notifications about new events',
+          _isMuted ? 'Get notified about new events and challenges again' : 'No notifications about new events or challenges',
           false,
           _toggleMute,
         ),
@@ -758,15 +764,27 @@ class _TrybeDetailScreenState extends State<TrybeDetailScreen> {
           children: [
             Container(
               color: _bg,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  _buildSubTabItem(0, 'Feed'),
-                  _buildSubTabItem(1, 'Leaderboard'),
-                  _buildSubTabItem(2, 'Events'),
-                  _buildSubTabItem(3, 'Members'),
-                ],
+              width: double.infinity,
+              // Five names fit most phones side by side. On a narrow one, or
+              // with large text, they scroll instead of being cut off.
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const ClampingScrollPhysics(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        _buildSubTabItem(0, 'Feed'),
+                        _buildSubTabItem(1, 'Leaderboard'),
+                        _buildSubTabItem(4, 'Challenges'),
+                        _buildSubTabItem(2, 'Events'),
+                        _buildSubTabItem(3, 'Members'),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
             const Divider(color: Colors.white10, height: 1),
@@ -782,6 +800,7 @@ class _TrybeDetailScreenState extends State<TrybeDetailScreen> {
                             _buildLeaderboardView(),
                             _buildEventsView(),
                             _buildMembersView(),
+                            _buildChallengesView(),
                           ],
                         ),
             ),
@@ -816,6 +835,19 @@ class _TrybeDetailScreenState extends State<TrybeDetailScreen> {
         child: const Icon(Symbols.add_rounded, size: 28, fill: 1.0, weight: 700, grade: 200, opticalSize: 24),
       );
     }
+    // Whoever runs the Trybe can always add another, not only the first.
+    if (_canManage && (_activeSubTab == 2 || _activeSubTab == 4)) {
+      final events = _activeSubTab == 2;
+      return FloatingActionButton(
+        onPressed: events ? () => _openEventSheet() : _startChallenge,
+        tooltip: events ? 'Schedule an event' : 'Start a challenge',
+        backgroundColor: _accent,
+        foregroundColor: Colors.white,
+        shape: const CircleBorder(),
+        elevation: 6,
+        child: const Icon(Symbols.add_rounded, size: 28, fill: 1.0, weight: 700, grade: 200, opticalSize: 24),
+      );
+    }
     return null;
   }
 
@@ -827,7 +859,7 @@ class _TrybeDetailScreenState extends State<TrybeDetailScreen> {
         setState(() => _activeSubTab = index);
       },
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 10),
         decoration: BoxDecoration(
           border: Border(
             bottom: BorderSide(color: isActive ? _accent : Colors.transparent, width: 2.5),
@@ -1338,6 +1370,39 @@ class _TrybeDetailScreenState extends State<TrybeDetailScreen> {
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  // ── CHALLENGES ─────────────────────────────────────────────────────────────
+
+  final GlobalKey<ChallengeListState> _challengeList = GlobalKey();
+
+  Future<void> _startChallenge() async {
+    final id = widget.trybeId;
+    if (id == null) return;
+    HapticFeedback.lightImpact();
+    final made = await ChallengeSheet.create(context, trybeId: id);
+    if (made == null || !mounted) return;
+    _snack('Challenge started and shared with members.');
+  }
+
+  Widget _buildChallengesView() {
+    return RefreshIndicator(
+      onRefresh: () async => _challengeList.currentState?.reload(),
+      color: _accent,
+      backgroundColor: _cardBg,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 100),
+        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+        children: [
+          ChallengeList(
+            key: _challengeList,
+            trybeId: widget.trybeId,
+            canCreate: _canManage,
+            onCreate: _startChallenge,
+          ),
         ],
       ),
     );

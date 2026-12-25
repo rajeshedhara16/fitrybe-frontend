@@ -37,6 +37,15 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
   late AnimationController _streakController;
 
   Map<String, dynamic> _stats = const {};
+
+  /// Whether [_stats] holds real counts. Until then the header shows a dash:
+  /// a zero there reads as "no followers", not "still loading".
+  bool _statsLoaded = false;
+
+  /// The last counts seen for each profile, so reopening one shows them at
+  /// once while fresh ones load, rather than starting from nothing.
+  static final Map<String, Map<String, dynamic>> _statsCache = {};
+
   Map<String, dynamic> _analytics = const {};
   List<Map<String, dynamic>> _myPosts = [];
   Map<String, dynamic> _otherUser = {};
@@ -141,63 +150,98 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
     );
     // Trigger progress circle animation on load
     _streakController.forward();
+    final cached = _statsCache[_targetUserId];
+    if (cached != null) {
+      _stats = cached;
+      _statsLoaded = true;
+    }
     _load();
     if (_isOwnProfile) {
       AchievementService().sync();
     }
   }
 
+  /// Loads the header counts, the activity figures and the posts, each on its
+  /// own. They used to load as one: a hiccup in any of the three left all of
+  /// them unset, and a failed profile request came back empty, so the header
+  /// showed 0 followers, 0 following and 0 posts until a manual refresh.
   Future<void> _load() async {
     final userId = _targetUserId;
     if (userId == null) {
       if (mounted) setState(() => _isLoading = false);
       return;
     }
+    final own = _isOwnProfile;
+    await Future.wait([
+      _loadProfile(userId, own: own),
+      _loadAnalytics(userId, own: own),
+      _loadPosts(userId),
+    ]);
+  }
 
+  /// The counts, and for someone else's profile who they are and whether you
+  /// follow them. A failed request keeps what is on screen and tries again a
+  /// couple of times, rather than showing zeros as if they were real.
+  Future<void> _loadProfile(String userId, {required bool own}) async {
+    const retryAfter = [Duration(seconds: 2), Duration(seconds: 5)];
+    for (var attempt = 0;; attempt++) {
+      try {
+        final profile =
+            await ApiService.getUserProfile(userId, throwOnError: true);
+        if (!mounted) return;
+        final user = (profile['user'] as Map?)?.cast<String, dynamic>();
+        final stats = (profile['stats'] as Map?)?.cast<String, dynamic>();
+        if (own && user != null) SessionService().update(user);
+        setState(() {
+          if (stats != null) {
+            _stats = stats;
+            _statsLoaded = true;
+            _statsCache[userId] = stats;
+          }
+          if (!own) {
+            _otherUser = user ?? const {};
+            _isFollowing = profile['isFollowing'] == true;
+            _blockedByMe = profile['blockedByMe'] == true;
+          }
+        });
+        return;
+      } catch (e) {
+        debugPrint('ProfileTab: profile load failed (attempt ${attempt + 1}): $e');
+        // A missing or hidden profile will not appear by asking again; a
+        // dropped connection, a busy server or a rate limit may clear.
+        final gaveUp = e is ApiException &&
+            e.statusCode >= 400 &&
+            e.statusCode < 500 &&
+            e.statusCode != 429;
+        if (gaveUp || attempt >= retryAfter.length) return;
+        await Future.delayed(retryAfter[attempt]);
+        if (!mounted) return;
+      }
+    }
+  }
+
+  /// Their own figures, filtered by the server to what they let others see.
+  /// Without the user id the grid fell back to the viewer's own phone data
+  /// and presented it as this person's. A failed request leaves what is shown.
+  Future<void> _loadAnalytics(String userId, {required bool own}) async {
     try {
-      if (_isOwnProfile) {
-        final results = await Future.wait([
-          ApiService.getUserProfile(userId),
-          ApiService.getAnalytics(),
-          ApiService.getFeed(authorId: userId, limit: 30),
-        ]);
-
-        if (!mounted) return;
-        final profile = results[0] as Map<String, dynamic>;
-        final user = profile['user'] as Map<String, dynamic>?;
-        SessionService().update(user);
-        setState(() {
-          _stats = (profile['stats'] as Map?)?.cast<String, dynamic>() ?? const {};
-          _analytics = results[1] as Map<String, dynamic>;
-          _myPosts = results[2] as List<Map<String, dynamic>>;
-          _isLoading = false;
-        });
-      } else {
-        final results = await Future.wait([
-          ApiService.getUserProfile(userId),
-          // Their own figures, filtered by the server to what they let others
-          // see. Without this the grid below fell back to the viewer's own
-          // phone health data and presented it as this person's.
-          ApiService.getAnalytics(userId: userId),
-          ApiService.getFeed(authorId: userId, limit: 30),
-        ]);
-
-        if (!mounted) return;
-        final profile = results[0] as Map<String, dynamic>;
-        final user = (profile['user'] as Map?)?.cast<String, dynamic>() ?? const {};
-
-        setState(() {
-          _otherUser = user;
-          _stats = (profile['stats'] as Map?)?.cast<String, dynamic>() ?? const {};
-          _isFollowing = profile['isFollowing'] == true;
-          _blockedByMe = profile['blockedByMe'] == true;
-          _analytics = results[1] as Map<String, dynamic>;
-          _myPosts = results[2] as List<Map<String, dynamic>>;
-          _isLoading = false;
-        });
+      final analytics =
+          await ApiService.getAnalytics(userId: own ? null : userId);
+      if (mounted && analytics.isNotEmpty) {
+        setState(() => _analytics = analytics);
       }
     } catch (e) {
-      debugPrint('ProfileTab _load error: $e');
+      debugPrint('ProfileTab: analytics load failed: $e');
+    }
+  }
+
+  Future<void> _loadPosts(String userId) async {
+    try {
+      final posts = await ApiService.getFeed(authorId: userId, limit: 30);
+      if (mounted) setState(() => _myPosts = posts);
+    } catch (e) {
+      debugPrint('ProfileTab: posts load failed: $e');
+    } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
@@ -214,6 +258,7 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
       updatedStats['followerCount'] =
           newStatus ? currentFollowers + 1 : (currentFollowers - 1).clamp(0, 999999);
       _stats = updatedStats;
+      _statsCache[targetId] = updatedStats;
     });
     final success = await ApiService.setFollowing(targetId, newStatus);
     if (!success && mounted) {
@@ -328,6 +373,10 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
   }
 
   /// Formats large follower counts as "1.2k".
+  /// A header count, or a dash until the real one has loaded.
+  String _headerCount(String key) =>
+      _statsLoaded ? _compact(_stats[key] as num?) : '–';
+
   static String _compact(num? value) {
     final v = (value ?? 0).toInt();
     if (v < 1000) return '$v';
@@ -487,17 +536,20 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
                   ),
                   const SizedBox(height: 12),
 
-                  // Bio description
-                  Text(
-                    _bio ?? (_isOwnProfile ? 'Add a short bio to tell your Trybe who you are.' : 'No bio added yet.'),
-                    textAlign: TextAlign.center,
-                    style: GoogleFonts.hankenGrotesk(
-                      color: _bio == null ? Colors.white38 : Colors.white70,
-                      fontSize: 13,
-                      height: 1.4,
+                  // Bio, only when there is one: no placeholder line.
+                  if (_bio != null) ...[
+                    Text(
+                      _bio!,
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.hankenGrotesk(
+                        color: Colors.white70,
+                        fontSize: 13,
+                        height: 1.4,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
+                    const SizedBox(height: 16),
+                  ] else
+                    const SizedBox(height: 4),
 
                   // CTAs
                   Row(
@@ -631,11 +683,10 @@ class _ProfileTabState extends State<ProfileTab> with SingleTickerProviderStateM
                     mainAxisAlignment: MainAxisAlignment.spaceAround,
                     children: [
                       _buildHeaderStat(
-                          _compact(_stats['followerCount'] as num?), 'FOLLOWERS'),
+                          _headerCount('followerCount'), 'FOLLOWERS'),
                       _buildHeaderStat(
-                          _compact(_stats['followingCount'] as num?), 'FOLLOWING'),
-                      _buildHeaderStat(
-                          _compact(_stats['postCount'] as num?), 'POSTS'),
+                          _headerCount('followingCount'), 'FOLLOWING'),
+                      _buildHeaderStat(_headerCount('postCount'), 'POSTS'),
                     ],
                   ),
                 ],

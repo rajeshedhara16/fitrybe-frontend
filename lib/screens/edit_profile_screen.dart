@@ -17,7 +17,7 @@ class EditProfileScreen extends StatefulWidget {
 class _EditProfileScreenState extends State<EditProfileScreen> {
   final Color _accent = const Color(0xFFFF5722);
   final Color _cardBg = const Color(0xFF1F1F22);
-  final Color _bg = const Color(0xFF131316);
+  final Color _bg = Colors.black;
 
   // Profile fields controllers
   late TextEditingController _nameController;

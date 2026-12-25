@@ -15,7 +15,7 @@ class BlockedAccountsScreen extends StatefulWidget {
 }
 
 class _BlockedAccountsScreenState extends State<BlockedAccountsScreen> {
-  static const Color _bg = Color(0xFF131316);
+  static const Color _bg = Colors.black;
   static const Color _cardBg = Color(0xFF1F1F22);
 
   List<Map<String, dynamic>> _users = [];

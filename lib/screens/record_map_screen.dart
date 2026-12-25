@@ -27,7 +27,7 @@ class _RecordMapScreenState extends State<RecordMapScreen>
     with TickerProviderStateMixin {
   // ── Colors ──────────────────────────────────────────────────────────────────
   final Color _accent = const Color(0xFFFF5722);
-  final Color _bg = const Color(0xFF0F0F12);
+  final Color _bg = Colors.black;
   final Color _surfaceHigh = const Color(0xFF242429);
 
   // ── Subscription Gating ─────────────────────────────────────────────────────

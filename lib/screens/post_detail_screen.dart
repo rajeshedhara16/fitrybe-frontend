@@ -4,6 +4,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
 import '../services/api_service.dart';
 import '../services/units.dart';
+import '../services/workout_figure.dart';
+import '../models/trybe_activity_options.dart';
 import '../services/session_service.dart';
 import '../widgets/user_avatar.dart';
 import '../widgets/state_views.dart';
@@ -85,7 +87,7 @@ class PostDetailScreen extends StatefulWidget {
 class _PostDetailScreenState extends State<PostDetailScreen> {
   final Color _accent = const Color(0xFFFF5722);
   final Color _cardBg = const Color(0xFF1C1C1E);
-  final Color _bg = const Color(0xFF131316);
+  final Color _bg = Colors.black;
 
   final TextEditingController _commentController = TextEditingController();
   final FocusNode _commentFocusNode = FocusNode();
@@ -252,13 +254,6 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
   }
 
 
-  static double _parseDistKm(dynamic distVal) {
-    final num? val = (distVal as num?);
-    if (val == null) return 0.0;
-    final d = val.toDouble();
-    return d > 100 ? d / 1000.0 : d;
-  }
-
   static String _formatTimestamp(dynamic rawDate) {
     final date = DateTime.tryParse('${rawDate ?? ''}')?.toLocal();
     if (date == null) return '';
@@ -321,11 +316,11 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
     final String authorId =
         author['id'] as String? ?? _post['authorId'] as String? ?? '';
     final String authorName =
-        '${author['firstName'] ?? 'Fitrybe'} ${author['lastName'] ?? 'User'}'.trim();
+        '${author['firstName'] ?? ''} ${author['lastName'] ?? ''}'.trim();
     final String? avatarUrl = ApiService.media(author['avatarUrl'] as String?);
     final String caption = '${_post['caption'] ?? ''}';
     final String postType = '${_post['type'] ?? 'Update'}';
-    final String locationTag = '${_post['locationTag'] ?? 'Fitrybe Feed'}';
+    final String locationTag = '${_post['locationTag'] ?? ''}'.trim();
     final List imageUrls = (_post['imageUrls'] is List) ? _post['imageUrls'] : [];
     final Map<String, dynamic>? activity =
         (_post['activity'] is Map) ? Map<String, dynamic>.from(_post['activity']) : null;
@@ -429,14 +424,16 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
                                           fontWeight: FontWeight.bold,
                                         ),
                                       ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        locationTag,
-                                        style: GoogleFonts.hankenGrotesk(
-                                          color: Colors.white54,
-                                          fontSize: 12.5,
+                                      if (locationTag.isNotEmpty) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          locationTag,
+                                          style: GoogleFonts.hankenGrotesk(
+                                            color: Colors.white54,
+                                            fontSize: 12.5,
+                                          ),
                                         ),
-                                      ),
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -484,9 +481,9 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
                               ),
                               child: Row(
                                 children: [
-                                  Icon(Icons.directions_run_rounded, color: _accent, size: 26),
+                                  Icon(activityIconFor(activity['type'] as String?), color: _accent, size: 26),
                                   const SizedBox(width: 14),
-                                  if (activity['distance'] != null) ...[
+                                  ...[
                                     Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
@@ -501,7 +498,7 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
                                         ),
                                         const SizedBox(height: 1),
                                         Text(
-                                          'DISTANCE',
+                                          workoutFigure(activity).label,
                                           style: GoogleFonts.hankenGrotesk(
                                             fontSize: 8.5,
                                             color: Colors.white54,
@@ -510,7 +507,7 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
                                           ),
                                         ),
                                         Text(
-                                          '${_parseDistKm(activity['distance']).toStringAsFixed(1)} km',
+                                          workoutFigure(activity).value,
                                           style: GoogleFonts.anybody(
                                             fontSize: 16,
                                             color: Colors.white,

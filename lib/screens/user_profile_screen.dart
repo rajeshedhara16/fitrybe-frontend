@@ -26,9 +26,9 @@ class UserProfileScreen extends StatelessWidget {
     final isOwnProfile = userId == SessionService().userId;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF141416),
+      backgroundColor: Colors.black,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF141416),
+        backgroundColor: Colors.black,
         elevation: 0,
         scrolledUnderElevation: 0,
         leading: IconButton(

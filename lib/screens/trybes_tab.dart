@@ -13,7 +13,7 @@ import 'post_detail_screen.dart';
 import '../models/trybe_activity_options.dart';
 import '../services/api_service.dart';
 import '../services/session_service.dart';
-import '../services/units.dart';
+import '../services/workout_figure.dart';
 import '../widgets/post_options_sheet.dart';
 import '../widgets/state_views.dart';
 import '../widgets/user_avatar.dart';
@@ -140,6 +140,8 @@ class _TrybesTabState extends State<TrybesTab> with TickerProviderStateMixin {
       color: Colors.transparent,
       child: SingleChildScrollView(
         physics: const BouncingScrollPhysics(),
+        // Room to scroll clear of the glass nav bar.
+        padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
         child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -303,7 +305,7 @@ class _TrybesTabState extends State<TrybesTab> with TickerProviderStateMixin {
                   trybe['id'] as String?,
                   '${trybe['name'] ?? 'Trybe'}',
                   ApiService.media(trybe['imageUrl'] as String?),
-                  '${trybe['memberCount'] ?? 1} members',
+                  _members(trybe),
                   _trybeActivity(trybe),
                 ),
                 const SizedBox(width: 14),
@@ -520,10 +522,15 @@ class _TrybesTabState extends State<TrybesTab> with TickerProviderStateMixin {
     );
   }
 
+  static String _members(Map<String, dynamic> trybe) {
+    final count = (trybe['memberCount'] as num?)?.toInt() ?? 0;
+    return '$count ${count == 1 ? 'member' : 'members'}';
+  }
+
   /// "San Francisco, CA • 42 members" style line under a Trybe name.
   static String _trybeSubtitle(Map<String, dynamic> trybe) {
     final location = (trybe['location'] as String?)?.trim();
-    final members = '${trybe['memberCount'] ?? 0} members';
+    final members = _members(trybe);
     return (location == null || location.isEmpty)
         ? members
         : '$location • $members';
@@ -664,8 +671,7 @@ class _TrybesTabState extends State<TrybesTab> with TickerProviderStateMixin {
                                   title: '${grp['name'] ?? 'Trybe'}',
                                   imageUrl: grpImage,
                                   memberCount: _trybeSubtitle(grp),
-                                  location: (grp['location'] as String?) ??
-                                      'Public group',
+                                  location: (grp['location'] as String?) ?? '',
                                 ),
                               ),
                             );
@@ -994,25 +1000,27 @@ class _TrybesTabState extends State<TrybesTab> with TickerProviderStateMixin {
                 Icon(Icons.route_rounded, color: _accent, size: 15),
                 const SizedBox(width: 6),
                 Text(
-                  Units.distance(activity['distance'] as num? ?? 0),
+                  workoutFigure(activity).value,
                   style: GoogleFonts.hankenGrotesk(
                     color: Colors.white70,
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                const SizedBox(width: 14),
-                Icon(Icons.local_fire_department_rounded,
-                    color: _accent, size: 15),
-                const SizedBox(width: 6),
-                Text(
-                  '${activity['calories'] ?? 0} kcal',
-                  style: GoogleFonts.hankenGrotesk(
-                    color: Colors.white70,
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
+                if (((activity['calories'] as num?) ?? 0) > 0) ...[
+                  const SizedBox(width: 14),
+                  Icon(Icons.local_fire_department_rounded,
+                      color: _accent, size: 15),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${activity['calories']} kcal',
+                    style: GoogleFonts.hankenGrotesk(
+                      color: Colors.white70,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ],

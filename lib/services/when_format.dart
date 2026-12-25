@@ -38,6 +38,17 @@ class WhenFormat {
     return d.year == clock.year ? base : '$base ${d.year}';
   }
 
+  /// "Just now", "5m ago", "3h ago", "2d ago". Empty when [raw] is not a date.
+  static String ago(Object? raw, {DateTime? now}) {
+    final at = DateTime.tryParse('${raw ?? ''}');
+    if (at == null) return '';
+    final diff = (now ?? DateTime.now()).difference(at);
+    if (diff.inMinutes < 1) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
+
   /// "45 min", "1 hr", "1 hr 30 min".
   static String duration(Duration value) {
     final hours = value.inHours;

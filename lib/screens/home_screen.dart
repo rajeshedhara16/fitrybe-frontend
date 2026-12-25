@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -10,6 +12,7 @@ import 'trybes_tab.dart';
 import '../services/clique_highlight.dart';
 import '../services/chat_unread_service.dart';
 import '../services/clique_finisher.dart';
+import 'challenge_detail_screen.dart';
 import 'clique_tab.dart';
 import 'profile_tab.dart';
 import 'notifications_tab.dart';
@@ -24,10 +27,16 @@ import 'settings_screen.dart';
 import 'clique_live_activity_screen.dart';
 
 import '../services/socket_service.dart';
+import '../models/challenge.dart';
 import '../services/api_service.dart';
+import '../services/challenge_service.dart';
+import '../widgets/challenge_card.dart';
 import '../services/goal_progress.dart';
-import '../services/today_totals.dart';
+import '../services/activity_totals.dart';
 import '../services/units.dart';
+import '../services/when_format.dart';
+import '../services/workout_figure.dart';
+import '../models/trybe_activity_options.dart';
 import '../services/activity_events.dart';
 import '../services/health_import.dart';
 import '../services/health_service.dart';
@@ -54,10 +63,10 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _currentNavIndex = 0;
   int _activeTrybesSubTab = 0; // 0: Trybe, 1: Friends
-  int _activeCliqueSubTab = 0; // 0: Activity, 1: Challenges (hidden), 2: Synergy
+  int _activeCliqueSubTab = 0; // 0: Activity, 1: Challenges, 2: Synergy
   final Color _accent = const Color(0xFFFF5722);
   final Color _cardBg = const Color(0xFF1F1F22);
-  final Color _bg = const Color(0xFF131316);
+  final Color _bg = Colors.black;
 
   /// Avatar shown for the signed-in user across the feed chrome.
   String? get _userProfileUrl => SessionService().avatarUrl;
@@ -97,6 +106,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// The single Clique session the home card shows, or null for the
   /// "Start a Clique" prompt. See [CliqueHighlight] for how it is chosen.
   Map<String, dynamic>? _highlightedClique;
+  Challenge? _highlightedChallenge;
   bool _isFeedLoading = true;
   String? _feedError;
 
@@ -132,6 +142,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     HealthImport().syncIfDue();
     // Home's own figures follow every saved, imported or deleted workout.
     ActivityEvents.changed.addListener(_onActivityChanged);
+    ChallengeService.changed.addListener(_loadChallenge);
     // A workout interrupted by the app being killed is picked back up.
     LiveSession().restore();
     // Ends a Clique whose goal is met, or which closes, while its screen is
@@ -144,7 +155,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _onActivityChanged() {
-    if (mounted) _loadAnalytics();
+    if (!mounted) return;
+    _loadAnalytics();
+    _loadChallenge();
   }
 
   DateTime? _lastResumeRefresh;
@@ -194,6 +207,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  int _challengeLoadId = 0;
+
+  /// The challenge the home slide follows. A failure keeps the last one shown.
+  Future<void> _loadChallenge() async {
+    final id = ++_challengeLoadId;
+    try {
+      final challenges = await ChallengeService.load();
+      if (!mounted || id != _challengeLoadId) return;
+      setState(() => _highlightedChallenge = ChallengeService.highlight(challenges));
+    } catch (e) {
+      debugPrint('Home challenge load error: $e');
+    }
+  }
+
   Future<void> _loadAnalytics() async {
     final analytics = await ApiService.getAnalytics();
     if (!mounted) return;
@@ -218,6 +245,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       });
       _loadLiveSessions();
       _loadAnalytics();
+      _loadChallenge();
     } catch (e) {
       debugPrint('Fitrybe feed load error: $e');
       if (!mounted) return;
@@ -242,6 +270,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     AppNavigator.requestedTab.removeListener(_onTabRequested);
     WidgetsBinding.instance.removeObserver(this);
     ActivityEvents.changed.removeListener(_onActivityChanged);
+    ChallengeService.changed.removeListener(_loadChallenge);
     _progressPageController.dispose();
     super.dispose();
   }
@@ -525,9 +554,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               context,
                               MaterialPageRoute(
                                 builder: (context) => Scaffold(
-                                  backgroundColor: const Color(0xFF131316),
+                                  backgroundColor: Colors.black,
                                   appBar: AppBar(
-                                    backgroundColor: const Color(0xFF131316),
+                                    backgroundColor: Colors.black,
                                     elevation: 0,
                                     scrolledUnderElevation: 0,
                                     leading: IconButton(
@@ -544,7 +573,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                     ),
                                     actions: [
                                       IconButton(
-                                        icon: const Icon(Icons.settings_outlined, color: Colors.white),
+                                        icon: SvgPicture.string(
+                                          // A filled gear drawn as one smooth
+                                          // curve, so it has no sharp corners,
+                                          // in the chunky style of the search
+                                          // and message icons.
+                                          '''<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+                                            <defs>
+                                              <mask id="gear-hole">
+                                                <rect width="100" height="100" fill="white"/>
+                                                <circle cx="50" cy="50" r="14" fill="black"/>
+                                              </mask>
+                                            </defs>
+                                            <path fill="currentColor" mask="url(#gear-hole)" d="M50.0 3.0 51.6 3.0 53.3 3.2 54.9 3.4 56.5 3.7 58.0 4.4 59.4 5.6 60.5 7.7 61.2 10.9 61.6 14.2 62.1 16.7 62.8 18.3 63.7 19.3 64.6 20.0 65.6 20.6 66.6 21.2 67.6 21.8 68.7 22.3 69.8 22.8 71.1 23.0 72.8 22.9 75.2 22.0 78.3 20.7 81.4 19.7 83.8 19.6 85.5 20.2 86.8 21.2 87.9 22.4 88.9 23.7 89.9 25.1 90.7 26.5 91.5 27.9 92.2 29.4 92.8 30.9 93.3 32.5 93.5 34.2 93.2 36.0 91.9 38.0 89.5 40.2 86.8 42.2 84.9 43.9 83.9 45.2 83.5 46.5 83.3 47.7 83.3 48.8 83.2 50.0 83.3 51.2 83.3 52.3 83.5 53.5 83.9 54.8 84.9 56.1 86.8 57.8 89.5 59.8 91.9 62.0 93.2 64.0 93.5 65.8 93.3 67.5 92.8 69.1 92.2 70.6 91.5 72.1 90.7 73.5 89.9 74.9 88.9 76.3 87.9 77.6 86.8 78.8 85.5 79.8 83.8 80.4 81.4 80.3 78.3 79.3 75.2 78.0 72.8 77.1 71.1 77.0 69.8 77.2 68.7 77.7 67.6 78.2 66.6 78.8 65.6 79.4 64.6 80.0 63.7 80.7 62.8 81.7 62.1 83.3 61.6 85.8 61.2 89.1 60.5 92.3 59.4 94.4 58.0 95.6 56.5 96.3 54.9 96.6 53.3 96.8 51.6 97.0 50.0 97.0 48.4 97.0 46.7 96.8 45.1 96.6 43.5 96.3 42.0 95.6 40.6 94.4 39.5 92.3 38.8 89.1 38.4 85.8 37.9 83.3 37.2 81.7 36.3 80.7 35.4 80.0 34.4 79.4 33.4 78.8 32.4 78.2 31.3 77.7 30.2 77.2 28.9 77.0 27.2 77.1 24.8 78.0 21.7 79.3 18.6 80.3 16.2 80.4 14.5 79.8 13.2 78.8 12.1 77.6 11.1 76.3 10.1 74.9 9.3 73.5 8.5 72.1 7.8 70.6 7.2 69.1 6.7 67.5 6.5 65.8 6.8 64.0 8.1 62.0 10.5 59.8 13.2 57.8 15.1 56.1 16.1 54.8 16.5 53.5 16.7 52.3 16.7 51.2 16.8 50.0 16.7 48.8 16.7 47.7 16.5 46.5 16.1 45.2 15.1 43.9 13.2 42.2 10.5 40.2 8.1 38.0 6.8 36.0 6.5 34.2 6.7 32.5 7.2 30.9 7.8 29.4 8.5 27.9 9.3 26.5 10.1 25.1 11.1 23.7 12.1 22.4 13.2 21.2 14.5 20.2 16.2 19.6 18.6 19.7 21.7 20.7 24.8 22.0 27.2 22.9 28.9 23.0 30.2 22.8 31.3 22.3 32.4 21.8 33.4 21.2 34.4 20.6 35.4 20.0 36.3 19.3 37.2 18.3 37.9 16.7 38.4 14.2 38.8 10.9 39.5 7.7 40.6 5.6 42.0 4.4 43.5 3.7 45.1 3.4 46.7 3.2 48.4 3.0Z"/>
+                                          </svg>''',
+                                          height: 22,
+                                          colorFilter: const ColorFilter.mode(
+                                            Colors.white70,
+                                            BlendMode.srcIn,
+                                          ),
+                                        ),
                                         onPressed: () {
                                           HapticFeedback.lightImpact();
                                           Navigator.push(
@@ -619,7 +667,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             )
           : _currentNavIndex == 3
-              ? (_activeCliqueSubTab != 2
+              ? (_activeCliqueSubTab == 0
                   ? SizedBox(
                       height: 48,
                       child: FloatingActionButton.extended(
@@ -716,6 +764,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                     ),
       bottomNavigationBar: _buildBottomNavigationBar(),
+      // The page runs on under the glass nav bar, so it has something to
+      // blur. Each tab pads its end by the bar's height (the body's bottom
+      // padding), so the last item still scrolls clear of it.
+      extendBody: true,
     );
   }
 
@@ -743,6 +795,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
               return SingleChildScrollView(
                 physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                // Room to scroll the last post clear of the glass nav bar.
+                padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -802,6 +856,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
       case 3:
         return CliqueTab(
+          initialSubTab: _activeCliqueSubTab,
           onSubTabChanged: (subIdx) {
             setState(() {
               _activeCliqueSubTab = subIdx;
@@ -819,11 +874,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final String postId = post['id'] ?? '';
     final String caption = post['caption'] ?? '';
     final Map<String, dynamic> author = (post['author'] is Map) ? Map<String, dynamic>.from(post['author']) : {};
-    final String authorName = '${author['firstName'] ?? 'Fitrybe'} ${author['lastName'] ?? 'User'}'.trim();
+    final String authorName = '${author['firstName'] ?? ''} ${author['lastName'] ?? ''}'.trim();
     final String? avatarUrl = ApiService.media(author['avatarUrl'] as String?);
     final List imageUrls = (post['imageUrls'] is List) ? post['imageUrls'] : [];
     final Map<String, dynamic>? activity = (post['activity'] is Map) ? Map<String, dynamic>.from(post['activity']) : null;
-    final String locationTag = post['locationTag'] ?? 'Fitrybe Feed';
 
     // Local sets hold only what this session changed; anything untouched falls
     // back to what the server said. Both are cleared on refresh so a reload
@@ -883,9 +937,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           ),
                         ),
                         Text(
-                          post['trybe'] is Map
-                              ? 'In ${(post['trybe'] as Map)['name']} • $locationTag'
-                              : 'Recent • $locationTag',
+                          [
+                            if (post['trybe'] is Map)
+                              'In ${(post['trybe'] as Map)['name']}',
+                            WhenFormat.ago(post['createdAt']),
+                            '${post['locationTag'] ?? ''}'.trim(),
+                          ].where((part) => part.isNotEmpty).join(' • '),
                           style: GoogleFonts.hankenGrotesk(
                             color: Colors.white54,
                             fontSize: 12,
@@ -969,8 +1026,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
                     if (displayImageUrl == null) {
                       // If there's no image but there's a real activity attached, show a clean metrics card.
-                      if (activity != null && (activity['distance'] != null || activity['avgPace'] != null)) {
-                        final double distKm = _parseDistKm(activity['distance']);
+                      if (activity != null) {
+                        final figure = workoutFigure(activity);
                         return Padding(
                           padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
                           child: Container(
@@ -982,16 +1039,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             ),
                             child: Row(
                               children: [
-                                Icon(Icons.directions_run_rounded, color: _accent, size: 24),
+                                Icon(activityIconFor(activity['type'] as String?), color: _accent, size: 24),
                                 const SizedBox(width: 12),
-                                if (activity['distance'] != null) ...[
+                                ...[
                                   Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(activityTitle.toUpperCase(), style: GoogleFonts.hankenGrotesk(fontSize: 9.5, color: _accent, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
                                       const SizedBox(height: 1),
-                                      Text('DISTANCE', style: GoogleFonts.hankenGrotesk(fontSize: 8.5, color: Colors.white54, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
-                                      Text(Units.distanceKm(distKm, decimals: 1), style: GoogleFonts.anybody(fontSize: 16, color: Colors.white, fontWeight: FontWeight.bold)),
+                                      Text(figure.label, style: GoogleFonts.hankenGrotesk(fontSize: 8.5, color: Colors.white54, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+                                      Text(figure.value, style: GoogleFonts.anybody(fontSize: 16, color: Colors.white, fontWeight: FontWeight.bold)),
                                     ],
                                   ),
                                   const SizedBox(width: 24),
@@ -1054,7 +1111,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      if (activity['distance'] != null)
                                         Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                                           decoration: BoxDecoration(
@@ -1076,7 +1132,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                               ),
                                               const SizedBox(height: 1),
                                               Text(
-                                                'DISTANCE',
+                                                workoutFigure(activity).label,
                                                 style: GoogleFonts.hankenGrotesk(
                                                   fontSize: 8.5,
                                                   color: Colors.white70,
@@ -1085,7 +1141,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                                 ),
                                               ),
                                               Text(
-                                                '${_parseDistKm(activity['distance']).toStringAsFixed(1)} km',
+                                                workoutFigure(activity).value,
                                                 style: GoogleFonts.anybody(
                                                   fontSize: 16,
                                                   color: Colors.white,
@@ -1251,8 +1307,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             _analytics['recentActivities'] as List<dynamic>? ?? const [];
 
         final List<Widget> slides = [
-          _buildWeeklySlide(health, activities),
+          // Today first: it is what changes as you train.
           _buildDailySlide(health, activities),
+          _buildWeeklySlide(health, activities),
           _buildStreakSlide(activities),
           _buildLiveOrChallengeSlide(_highlightedClique),
         ];
@@ -1266,6 +1323,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               SizedBox(
                 height: 110,
                 child: PageView(
+                  // Keeps the slide when another tab is opened and closed again;
+                  // without it the dots and the slide stop agreeing.
+                  key: const PageStorageKey('home-progress'),
                   controller: _progressPageController,
                   physics: const BouncingScrollPhysics(),
                   onPageChanged: (index) {
@@ -1309,7 +1369,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // Workouts only (watch workouts included once imported), not the
     // phone's all-day walking distance and active energy: next to a count of
     // activities, those would pass for workout distance and calories.
-    final today = TodayTotals.fromActivities(activities);
+    final today = ActivityTotals.forDay(activities);
     final todayDistKm = today.distanceKm;
     final todayCalories = today.calories;
     final todayWorkouts = today.workouts;
@@ -1667,13 +1727,121 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 decoration: BoxDecoration(
                   color: _accent,
                   shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0xFF131316), width: 1.5),
+                  border: Border.all(color: Colors.black, width: 1.5),
                 ),
               ),
             ),
         ],
       ),
       child: icon,
+    );
+  }
+
+  /// The challenge the athlete is closest to running out of time on.
+  Widget _buildChallengeSlide(Challenge challenge) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'YOUR CHALLENGE',
+              style: GoogleFonts.hankenGrotesk(
+                color: Colors.white70,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.1,
+              ),
+            ),
+            GestureDetector(
+              onTap: () {
+                HapticFeedback.lightImpact();
+                setState(() {
+                  _activeCliqueSubTab = 1;
+                  _currentNavIndex = 3;
+                });
+              },
+              child: Text(
+                'See all',
+                style: GoogleFonts.hankenGrotesk(
+                  color: _accent,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        GestureDetector(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => ChallengeDetailScreen(
+                  challengeId: challenge.id,
+                  initial: challenge,
+                ),
+              ),
+            );
+          },
+          child: Container(
+            height: 72,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: _cardBg,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: _accent.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(challenge.icon, color: _accent, size: 20),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        challenge.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.hankenGrotesk(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      ChallengeProgressBar(challenge: challenge, height: 5),
+                      const SizedBox(height: 5),
+                      Text(
+                        '${challenge.progressText()} • ${challenge.whenText()}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.hankenGrotesk(
+                          color: Colors.white54,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1771,11 +1939,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Icon(
-                    type.toLowerCase() == 'cycling'
-                        ? Icons.directions_bike_rounded
-                        : type.toLowerCase() == 'walking'
-                            ? Icons.directions_walk_rounded
-                            : Icons.directions_run_rounded,
+                    activityIconFor(type),
                     color: _accent,
                     size: 20,
                   ),
@@ -1855,7 +2019,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
 
-    // Fallback discovery challenge slide
+    final challenge = _highlightedChallenge;
+    if (challenge != null) return _buildChallengeSlide(challenge);
+
+    // Nothing going on: a way to start something.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2226,7 +2393,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     return ListView(
       physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.only(bottom: 100),
+      padding: EdgeInsets.only(bottom: 24 + MediaQuery.paddingOf(context).bottom),
       children: [
         if (users.isNotEmpty) ...[
           _buildSearchSectionHeader('ATHLETES', users.length),
@@ -2264,7 +2431,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ? user['location'] as String
         : ((user['bio'] as String?)?.trim().isNotEmpty == true
             ? user['bio'] as String
-            : 'Fitrybe community');
+            : '');
     // The server reports the real relationship; local toggles win once tapped.
     final isFollowing = _followedUsers.contains(userId) ||
         (user['isFollowing'] == true && !_unfollowedUsers.contains(userId));
@@ -2296,16 +2463,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.hankenGrotesk(
-                      color: Colors.white54,
-                      fontSize: 12,
+                  if (subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.hankenGrotesk(
+                        color: Colors.white54,
+                        fontSize: 12,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -2361,13 +2530,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
-
-  static double _parseDistKm(dynamic distVal) {
-    final num? val = (distVal as num?);
-    if (val == null) return 0.0;
-    final d = val.toDouble();
-    return d > 100 ? d / 1000.0 : d;
-  }
 
   Widget _buildGrowYourTrybeSection() {
     return Container(
@@ -2432,7 +2594,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   return _buildRecommendationCard(
                     user['id'] as String,
                     name.isEmpty ? 'Fitrybe Athlete' : name,
-                    (user['location'] as String?) ?? 'Fitrybe community',
+                    (user['location'] as String?)?.trim() ?? '',
                     ApiService.media(user['avatarUrl'] as String?),
                   );
                 },
@@ -2542,14 +2704,35 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
 
   Widget _buildBottomNavigationBar() {
-    return Container(
+    // Clear of the home indicator / gesture bar on every phone, rather than a
+    // fixed 24 that left the icons sitting on it on some.
+    final systemInset = MediaQuery.viewPaddingOf(context).bottom;
+    // Frosted glass: whatever scrolls underneath is blurred and darkened, with
+    // a faint light sheen and a fine bright edge along the top.
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        child: Container(
       decoration: BoxDecoration(
-        color: const Color(0xFF131316).withValues(alpha: 0.95),
+        // One gradient for tint and sheen together: a box can't take both a
+        // colour and a gradient. Slightly lighter at the top, like glass
+        // catching the light.
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            const Color(0xFF26262A).withValues(alpha: 0.55),
+            const Color(0xFF0A0A0B).withValues(alpha: 0.62),
+          ],
+        ),
         border: Border(
-          top: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
+          top: BorderSide(color: Colors.white.withValues(alpha: 0.14), width: 0.6),
         ),
       ),
-      padding: const EdgeInsets.only(top: 12, bottom: 24),
+      padding: EdgeInsets.only(
+        top: 6,
+        bottom: (systemInset > 0 ? systemInset : 12) + 4,
+      ),
       child: Row(
         children: [
           Expanded(child: _buildNavItem(0, Symbols.home_rounded, 'Home')),
@@ -2561,6 +2744,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 showBadge: true),
           ),
         ],
+      ),
+        ),
       ),
     );
   }
@@ -2579,8 +2764,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           setState(() => _currentNavIndex = index);
         },
         behavior: HitTestBehavior.opaque,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        // A full 52pt-tall target, so a tap near an icon still lands.
+        child: SizedBox(
+          height: 52,
+          child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Stack(
               clipBehavior: Clip.none,
@@ -2609,8 +2797,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           decoration: BoxDecoration(
                             color: _accent,
                             borderRadius: BorderRadius.circular(9),
-                            border: Border.all(
-                                color: const Color(0xFF131316), width: 1.5),
+                            border: Border.all(color: Colors.black, width: 1.5),
                           ),
                           child: Text(
                             count > 99 ? '99+' : '$count',
@@ -2629,6 +2816,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ],
             ),
           ],
+          ),
         ),
       ),
     );

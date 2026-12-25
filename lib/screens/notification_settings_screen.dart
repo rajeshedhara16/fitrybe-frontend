@@ -23,7 +23,7 @@ class NotificationSettingsScreen extends StatefulWidget {
 }
 
 class _NotificationSettingsScreenState extends State<NotificationSettingsScreen> {
-  static const Color _bg = Color(0xFF131316);
+  static const Color _bg = Colors.black;
   static const Color _cardBg = Color(0xFF1F1F22);
   static const Color _accent = Color(0xFFFF5722);
 
@@ -51,6 +51,12 @@ class _NotificationSettingsScreenState extends State<NotificationSettingsScreen>
       title: 'Trybe events',
       on: 'Told when a Trybe you belong to schedules something.',
       off: 'New events only show up on the Trybe itself.',
+    ),
+    'challenges': _Category(
+      icon: Icons.emoji_events_outlined,
+      title: 'Challenges',
+      on: 'Told when a Trybe you belong to starts one, and when you complete one.',
+      off: 'Challenges wait on the Clique tab instead.',
     ),
     'comments': _Category(
       icon: Icons.mode_comment_outlined,
