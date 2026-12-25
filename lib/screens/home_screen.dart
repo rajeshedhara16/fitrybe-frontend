@@ -34,6 +34,7 @@ import '../widgets/challenge_card.dart';
 import '../services/goal_progress.dart';
 import '../services/activity_totals.dart';
 import '../services/units.dart';
+import '../services/workout_outbox.dart';
 import '../services/when_format.dart';
 import '../services/workout_figure.dart';
 import '../models/trybe_activity_options.dart';
@@ -145,6 +146,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ChallengeService.changed.addListener(_loadChallenge);
     // A workout interrupted by the app being killed is picked back up.
     LiveSession().restore();
+    // Workouts finished with no signal are sent now that there may be some.
+    WorkoutOutbox().upload();
     // Ends a Clique whose goal is met, or which closes, while its screen is
     // not open.
     CliqueFinisher().start();
@@ -169,6 +172,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
+    WorkoutOutbox().upload();
     final now = DateTime.now();
     final last = _lastResumeRefresh;
     if (last != null && now.difference(last) < const Duration(seconds: 30)) {
@@ -190,6 +194,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (index == _currentNavIndex) return;
     setState(() => _currentNavIndex = index);
   }
+
+  void _openRecorder() => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const RecordScreen()),
+      );
 
   Future<void> _loadLiveSessions() async {
     try {
@@ -436,13 +445,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       child: GestureDetector(
                         onTap: () {
                           HapticFeedback.mediumImpact();
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) =>
-                                  const RecordScreen(),
-                            ),
-                          );
+                          _openRecorder();
                         },
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -630,7 +633,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         children: [
           // A workout left running on another screen keeps a way back.
           LiveSessionBanner(
-            onOpenSolo: () => setState(() => _currentNavIndex = 2),
+            onOpenSolo: _openRecorder,
           ),
           Expanded(child: _buildCurrentTab()),
         ],

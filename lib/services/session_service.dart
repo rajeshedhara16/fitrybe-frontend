@@ -2,9 +2,13 @@ import 'package:flutter/foundation.dart';
 import 'api_client.dart';
 import 'auth_service.dart';
 import 'chat_unread_service.dart';
+import 'clique_finisher.dart';
+import 'live_session.dart';
 import 'push_service.dart';
 import 'socket_service.dart';
+import 'solo_recorder.dart';
 import 'units.dart';
+import 'workout_outbox.dart';
 
 /// Holds the signed-in user for the lifetime of the app session.
 ///
@@ -64,7 +68,27 @@ class SessionService {
     }
   }
 
+  /// Ends a workout still running, while there is an account to save it to.
+  /// Left going, it would carry on into the next person's account.
+  Future<void> _finishRunningWorkout() async {
+    try {
+      if (LiveSession().mode == LiveMode.solo) {
+        await SoloRecorder().finish();
+        SoloRecorder().dismissFinished();
+        // Whatever does not make it in time stays on the phone and is sent
+        // when this athlete next signs in here.
+        await WorkoutOutbox().upload().timeout(const Duration(seconds: 5));
+      } else {
+        final summary = await CliqueFinisher().stop();
+        if (summary != null) await CliqueFinisher.save(summary, endSession: false);
+      }
+    } catch (e) {
+      debugPrint('Logout: the running workout could not be sent: $e');
+    }
+  }
+
   Future<void> logout() async {
+    await _finishRunningWorkout();
     SocketService().disconnect();
     // Before the token is thrown away, while the server will still accept the
     // request to forget this phone. Otherwise the next person to sign in here

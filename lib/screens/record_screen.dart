@@ -1,18 +1,29 @@
-import '../models/activity_kinds.dart';
 import 'dart:async';
-import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_symbols_icons/symbols.dart';
+
+import '../models/activity_kinds.dart';
+import '../models/trybe_activity_options.dart';
+import '../services/live_session.dart';
+import '../services/solo_recorder.dart';
+import '../services/units.dart';
+import '../services/when_format.dart';
+import '../services/workout_log.dart';
+import '../services/workout_outbox.dart';
+import '../widgets/activity_log_sheet.dart';
+import '../widgets/activity_picker_sheet.dart';
+import '../widgets/gps_notice.dart';
+import '../widgets/live_session_banner.dart';
 import 'create_post_screen.dart';
 import 'record_map_screen.dart';
-import '../services/health_service.dart';
-import '../services/api_service.dart';
-import '../services/units.dart';
-import '../services/achievement_service.dart';
-import '../services/live_session.dart';
 
+/// Records a workout on your own.
+///
+/// The workout itself lives in [LiveSession], so leaving this screen neither
+/// stops the GPS nor resets the clock: Home shows a banner back to it.
 class RecordScreen extends StatefulWidget {
   static const routeName = '/RecordScreen';
   const RecordScreen({super.key});
@@ -21,1020 +32,502 @@ class RecordScreen extends StatefulWidget {
   State<RecordScreen> createState() => _RecordScreenState();
 }
 
-class _RecordScreenState extends State<RecordScreen>
-    with TickerProviderStateMixin {
-  // ── Colors ──────────────────────────────────────────────────────────────────
-  final Color _accent = const Color(0xFFFF5722);
-  final Color _cardBg = const Color(0xFF1A1A1E);
-  final Color _bg = Colors.black;
+class _RecordScreenState extends State<RecordScreen> {
+  static const Color _accent = Color(0xFFFF5722);
+  static const Color _cardBg = Color(0xFF1A1A1E);
 
-  // ── Activity selection ───────────────────────────────────────────────────────
-  String _selectedActivityName = 'Walking';
-  IconData _selectedActivityIcon = Icons.directions_walk_rounded;
+  final SoloRecorder _recorder = SoloRecorder();
+  final WorkoutLog _log = WorkoutLog();
+  late final Listenable _changes = Listenable.merge([
+    LiveSession().notifier,
+    _recorder,
+    WorkoutOutbox(),
+    _log,
+    Units.notifier,
+  ]);
+
+  LiveSessionState get _live => LiveSession().state;
+  bool get _isRecording => _recorder.isRecording;
+  bool get _isPaused => _recorder.isPaused;
 
   /// Whether this workout is measured in distance, from the one list the
   /// whole app shares.
-  bool get _isGpsActivity => ActivityKinds.tracksDistance(_selectedActivityName);
-
-  // ── Tracking state ──────────────────────────────────────────────────────────
-  /// The workout in progress lives in [LiveSession], so leaving this screen
-  /// does not stop the GPS or reset the clock.
-  LiveSession get _live => LiveSession();
-
-  bool get _isRecording => _live.isActive && _live.mode == LiveMode.solo;
-  bool get _isPaused => _isRecording && _live.state.isPaused;
-  int get _elapsedSeconds => _isRecording ? _live.state.elapsedSeconds : 0;
-
-  // ── Live metrics ─────────────────────────────────────────────────────────────
-  /// Kilometres measured by the GPS, never derived from elapsed time.
-  double get _activeDistance => _isRecording ? _live.state.distanceKm : 0;
-  int get _activeCalories => _isRecording ? _live.state.calories : 0;
-
-  /// Last real reading from Health Connect / HealthKit. Zero means "no sensor
-  /// data", and the UI shows `--` rather than inventing a number.
-  int get _activeHeartRate => _isRecording
-      ? _live.state.heartRate
-      : HealthService().healthNotifier.value.heartRate;
-
-  /// Set when the athlete starts a GPS activity without usable location, so
-  /// the distance tile can explain itself instead of sitting at 0.00.
-  String? get _locationWarning =>
-      _isRecording ? _live.state.locationWarning : null;
-
-  /// The workout just finished, kept on screen so its numbers can be read and
-  /// shared instead of vanishing the moment Stop is pressed.
-  _FinishedActivity? _finished;
-
-  /// True while the finished workout is still being written to the server —
-  /// sharing has to wait for the id that tags the post.
-  bool _isSavingFinished = false;
-
-  // ── Activity Log ─────────────────────────────────────────────────────────────
-  final List<_ActivityLog> _activityLogs = [];
-
-  // ── Animation ────────────────────────────────────────────────────────────────
-  late AnimationController _pulseController;
+  bool get _showsDistance => ActivityKinds.tracksDistance(_recorder.activity);
 
   @override
   void initState() {
     super.initState();
-    HealthService().fetchTodayHealthData();
-    _live.notifier.addListener(_onLiveChanged);
-    _live.isViewOpen = true;
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    )..repeat(reverse: true);
-    _loadRecentActivities();
+    LiveSession().setViewOpen(LiveMode.solo, true);
+    _recorder.load();
+    _log.load();
+    WorkoutOutbox().upload();
   }
 
   @override
   void dispose() {
-    _live.notifier.removeListener(_onLiveChanged);
-    _live.isViewOpen = false;
-    _pulseController.dispose();
+    LiveSession().setViewOpen(LiveMode.solo, false);
+    // A finished workout is off this screen once it has been left. It is in
+    // the log, and can be shared from there.
+    if (!_recorder.isRecording) {
+      scheduleMicrotask(_recorder.dismissFinished);
+    }
+    _log.dispose();
     super.dispose();
   }
 
-  String _formatTime(int seconds) {
-    if (seconds >= 3600) {
-      final h = seconds ~/ 3600;
-      final m = (seconds % 3600) ~/ 60;
-      final s = seconds % 60;
-      return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
-    }
-    final m = seconds ~/ 60;
-    final s = seconds % 60;
-    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
-  }
+  // ── Actions ──────────────────────────────────────────────────────────────
 
-  /// Pace in the unit the athlete reads in. Distance is always tracked in
-  /// kilometres underneath.
-  String _getPace() {
-    if (_activeDistance < 0.005) return "-'--\"";
-    final double minPerKm = (_elapsedSeconds / 60.0) / _activeDistance;
-    final double perUnit = Units.paceFrom(minPerKm);
-    final int min = perUnit.toInt();
-    final int sec = ((perUnit - min) * 60).toInt();
-    return "$min'${sec.toString().padLeft(2, '0')}\"";
-  }
-
-  /// Redraws as the running workout reports its clock, distance and pace.
-  void _onLiveChanged() {
-    if (mounted) setState(() {});
-  }
-
-  // ── Actions ──────────────────────────────────────────────────────────────────
-  Future<void> _onStartPressed() async {
+  void _onStart() {
     HapticFeedback.heavyImpact();
-    setState(() {
-      // A new workout replaces the last one's summary, which would otherwise
-      // stay pinned over the live metrics.
-      _finished = null;
-      _isSavingFinished = false;
-    });
-
-    // The session owns the clock and the GPS. A distance activity that cannot
-    // reach location still records its duration and says why.
-    await _live.start(
-      mode: LiveMode.solo,
-      activityType: _selectedActivityName,
-      title: _selectedActivityName,
-    );
-    if (mounted) setState(() {});
+    _recorder.start();
   }
 
-  void _onPausePressed() {
+  void _onTogglePause() {
     HapticFeedback.mediumImpact();
-    if (!_isPaused) _live.togglePause();
-    if (mounted) setState(() {});
+    _recorder.togglePause();
   }
 
-  void _onResumePressed() {
-    HapticFeedback.mediumImpact();
-    if (_isPaused) _live.togglePause();
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _onStopPressed() async {
+  Future<void> _onStop() async {
     HapticFeedback.heavyImpact();
-    final heartRate = _activeHeartRate;
-
-    // Ends the workout and hands back what it measured.
-    final summary = await _live.finish();
-    // Save only if there was meaningful activity (at least 3 seconds).
-    final durationSeconds = summary?.elapsed.inSeconds ?? 0;
-    final shouldSave = summary != null && durationSeconds >= 3;
-    final distanceKm = _isGpsActivity ? (summary?.distanceKm ?? 0) : 0.0;
-    final route = _isGpsActivity
-        ? (summary?.route ?? const <Map<String, double>>[])
-        : const <Map<String, double>>[];
-    final calories = summary?.calories ?? 0;
-
-    if (shouldSave) {
-      _activityLogs.insert(
-        0,
-        _ActivityLog(
-          activityName: _selectedActivityName,
-          activityIcon: _selectedActivityIcon,
-          duration: durationSeconds,
-          distanceKm: distanceKm,
-          calories: calories,
-          avgHeartRate: heartRate,
-          timestamp: DateTime.now(),
-        ),
-      );
-    }
-
-    setState(() {
-      // Hold the finished workout on screen rather than clearing it. The
-      // athlete has just stopped and wants to see what they did — and decide
-      // whether to share it.
-      _finished = shouldSave
-          ? _FinishedActivity(
-              name: _selectedActivityName,
-              icon: _selectedActivityIcon,
-              durationSeconds: durationSeconds,
-              distanceKm: distanceKm,
-              calories: calories,
-              avgHeartRate: heartRate,
-            )
-          : null;
-      _isSavingFinished = shouldSave;
-    });
-
-    if (shouldSave) {
-      _persistActivity(
-        durationSeconds: durationSeconds,
-        distanceKm: distanceKm,
-        calories: calories,
-        route: route,
-      );
-    }
+    await stopWorkout(context);
   }
 
-  /// Clears the finished-workout summary and returns to the idle recorder.
-  void _dismissSummary() {
-    HapticFeedback.lightImpact();
-    setState(() => _finished = null);
-  }
-
-  /// Opens the composer with this workout attached, so the resulting post
-  /// carries its real distance and pace.
   Future<void> _shareFinished() async {
-    final saved = _finished?.saved;
+    final saved = _recorder.finished?.saved;
     if (saved == null) return;
     HapticFeedback.mediumImpact();
-
     final posted = await Navigator.push<bool>(
       context,
       MaterialPageRoute(builder: (_) => CreatePostScreen(activity: saved)),
     );
-    if (!mounted) return;
-    if (posted == true) setState(() => _finished = null);
+    if (posted == true) _recorder.dismissFinished();
   }
 
-  /// Writes the finished workout to the backend so it counts toward analytics,
-  /// goals, leaderboards, and achievements.
-  Future<void> _persistActivity({
-    required int durationSeconds,
-    required double distanceKm,
-    required int calories,
-    required List<Map<String, double>> route,
-  }) async {
-    final distanceMeters = distanceKm * 1000;
-    try {
-      final saved = await ApiService.logActivity({
-        'title': _selectedActivityName,
-        'type': _selectedActivityName,
-        'duration': durationSeconds,
-        'distance': distanceMeters,
-        'calories': calories,
-        if (distanceKm > 0)
-          'avgPace': (durationSeconds / 60) / distanceKm,
-        if (route.isNotEmpty) 'routeData': route,
-      });
-      // Refresh so newly earned badges appear right away.
-      AchievementService().sync();
-      if (!mounted) return;
-      // The server id is what lets a post be tagged with this workout, so the
-      // Share button stays disabled until it arrives.
-      setState(() {
-        _finished?.saved = saved;
-        _isSavingFinished = false;
-      });
-      _loadRecentActivities();
-    } catch (e) {
-      debugPrint('Save activity error: $e');
-      if (!mounted) return;
-      setState(() => _isSavingFinished = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: const Color(0xFF1F1F22),
-          content: Text(
-            e is ApiException
-                ? e.message
-                : 'Workout saved locally but could not sync. Check your connection.',
-            style: GoogleFonts.hankenGrotesk(color: Colors.white70),
-          ),
-        ),
-      );
-    }
-  }
-
-  Future<void> _loadRecentActivities() async {
-    // No userId means the caller's own activities, private ones included.
-    // Only workouts recorded here: clique workouts belong to their session and
-    // were cluttering the recorder's history.
-    final activities =
-        await ApiService.getActivities(limit: 30, source: 'RECORDED');
-    if (!mounted) return;
-    setState(() {
-      _activityLogs
-        ..clear()
-        ..addAll(activities.map(_ActivityLog.fromApi));
-    });
-  }
-
-  // ── Activity picker bottom sheet ─────────────────────────────────────────────
-  void _showActivityPickerSheet() {
-    if (_isRecording) return; // lock while tracking
+  Future<void> _pickActivity() async {
+    if (_isRecording) return;
     HapticFeedback.mediumImpact();
-
-    final List<Map<String, dynamic>> activities = [
-      // Recent
-      {'name': 'Running', 'icon': Icons.directions_run_rounded, 'cat': 'recent'},
-      {'name': 'Cycling', 'icon': Icons.pedal_bike_rounded, 'cat': 'recent'},
-      // Distance-Based
-      {'name': 'Walking', 'icon': Icons.directions_walk_rounded, 'cat': 'distance'},
-      {'name': 'Running', 'icon': Icons.directions_run_rounded, 'cat': 'distance'},
-      {'name': 'Hiking', 'icon': Icons.hiking_rounded, 'cat': 'distance'},
-      {'name': 'Cycling', 'icon': Icons.pedal_bike_rounded, 'cat': 'distance'},
-      {'name': 'Roller Skating', 'icon': Icons.roller_skating_rounded, 'cat': 'distance'},
-      {'name': 'Skateboarding', 'icon': Icons.skateboarding_rounded, 'cat': 'distance'},
-      {'name': 'Swimming', 'icon': Icons.pool_rounded, 'cat': 'distance'},
-      {'name': 'Kayaking', 'icon': Icons.kayaking_rounded, 'cat': 'distance'},
-      {'name': 'Rowing', 'icon': Icons.rowing_rounded, 'cat': 'distance'},
-      {'name': 'Skiing', 'icon': Icons.downhill_skiing_rounded, 'cat': 'distance'},
-      {'name': 'Snowboarding', 'icon': Icons.snowboarding_rounded, 'cat': 'distance'},
-      // Location-Based
-      {'name': 'Gym Workout', 'icon': Icons.fitness_center_rounded, 'cat': 'location'},
-      {'name': 'Football', 'icon': Icons.sports_soccer_rounded, 'cat': 'location'},
-      {'name': 'Basketball', 'icon': Icons.sports_basketball_rounded, 'cat': 'location'},
-      {'name': 'Tennis', 'icon': Icons.sports_tennis_rounded, 'cat': 'location'},
-      {'name': 'Badminton', 'icon': Icons.sports_tennis_rounded, 'cat': 'location'},
-      {'name': 'Cricket', 'icon': Icons.sports_cricket_rounded, 'cat': 'location'},
-      {'name': 'Boxing', 'icon': Icons.sports_mma_rounded, 'cat': 'location'},
-      {'name': 'Yoga', 'icon': Icons.self_improvement_rounded, 'cat': 'location'},
-      {'name': 'Martial Arts', 'icon': Icons.sports_martial_arts_rounded, 'cat': 'location'},
-      {'name': 'Rock Climbing', 'icon': Icons.landscape_rounded, 'cat': 'location'},
-      {'name': 'Golf', 'icon': Icons.sports_golf_rounded, 'cat': 'location'},
-      {'name': 'Volleyball', 'icon': Icons.sports_volleyball_rounded, 'cat': 'location'},
-    ];
-
-    final searchCtrl = TextEditingController();
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) {
-          final q = searchCtrl.text.toLowerCase();
-          final filtered =
-              activities.where((a) => (a['name'] as String).toLowerCase().contains(q)).toList();
-
-          Widget sectionHeader(String label, String? desc) => Padding(
-                padding: const EdgeInsets.only(top: 20, bottom: 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(label,
-                        style: GoogleFonts.hankenGrotesk(
-                            color: Colors.white54,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 0.8)),
-                    if (desc != null) ...[
-                      const SizedBox(height: 3),
-                      Text(desc,
-                          style: GoogleFonts.hankenGrotesk(
-                              color: Colors.white30, fontSize: 10, height: 1.4)),
-                    ],
-                  ],
-                ),
-              );
-
-          Widget row(Map<String, dynamic> a) => ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(a['icon'] as IconData, color: _accent, size: 22),
-                title: Text(a['name'] as String,
-                    style: GoogleFonts.hankenGrotesk(
-                        color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w600)),
-                trailing:
-                    const Icon(Icons.chevron_right_rounded, color: Colors.white24, size: 20),
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  setState(() {
-                    _selectedActivityName = a['name'] as String;
-                    _selectedActivityIcon = a['icon'] as IconData;
-                  });
-                  Navigator.pop(ctx);
-                },
-              );
-
-          final recent = filtered.where((a) => a['cat'] == 'recent').toList();
-          final distance = filtered.where((a) => a['cat'] == 'distance').toList();
-          final location = filtered.where((a) => a['cat'] == 'location').toList();
-
-          return Container(
-            height: MediaQuery.of(context).size.height * 0.88,
-            decoration: const BoxDecoration(
-              color: Color(0xFF1B1B1E),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Column(
-              children: [
-                const SizedBox(height: 12),
-                Container(
-                  width: 48,
-                  height: 5,
-                  decoration: BoxDecoration(
-                      color: Colors.white24, borderRadius: BorderRadius.circular(10)),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Select Activity',
-                        style: GoogleFonts.hankenGrotesk(
-                            color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
-                    GestureDetector(
-                      onTap: () => Navigator.pop(ctx),
-                      child: Container(
-                        width: 36,
-                        height: 36,
-                        decoration: const BoxDecoration(
-                            color: Color(0xFF2C2C30), shape: BoxShape.circle),
-                        child: const Icon(Icons.close, color: Colors.white70, size: 18),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                // Search
-                Container(
-                  height: 46,
-                  decoration: BoxDecoration(
-                      color: const Color(0xFF2A2A2D), borderRadius: BorderRadius.circular(12)),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.search, color: Colors.white38, size: 20),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: searchCtrl,
-                          style: GoogleFonts.hankenGrotesk(color: Colors.white, fontSize: 14),
-                          onChanged: (_) => setSheet(() {}),
-                          decoration: InputDecoration(
-                            hintText: 'Search activities...',
-                            hintStyle:
-                                GoogleFonts.hankenGrotesk(color: Colors.white38, fontSize: 14),
-                            border: InputBorder.none,
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: ListView(
-                    physics: const BouncingScrollPhysics(),
-                    children: [
-                      if (recent.isNotEmpty) ...[
-                        sectionHeader('RECENT', null),
-                        ...recent.map(row),
-                      ],
-                      if (distance.isNotEmpty) ...[
-                        sectionHeader('DISTANCE-BASED (GPS)',
-                            'Track distance, pace, and route automatically.'),
-                        ...distance.map(row),
-                      ],
-                      if (location.isNotEmpty) ...[
-                        sectionHeader('LOCATION-BASED',
-                            'GPS used for presence, not distance tracking.'),
-                        ...location.map(row),
-                      ],
-                      const SizedBox(height: 40),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
+    final name = await showActivityPicker(context, recent: _recorder.recent);
+    if (name == null) return;
+    // Choosing the next activity moves on from the last workout.
+    if (_recorder.finished != null) _recorder.dismissFinished();
+    _recorder.choose(name);
   }
 
-  // ── Activity Logs Sheet ──────────────────────────────────────────────────────
-  void _showLogsSheet() {
+  void _openLog() {
     HapticFeedback.mediumImpact();
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 36, sigmaY: 36),
-          child: Container(
-            height: MediaQuery.of(context).size.height * 0.82,
-            decoration: BoxDecoration(
-              color: const Color(0xFF2A2A2E).withValues(alpha: 0.55),
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(32)),
-              border: Border(
-                top: BorderSide(
-                    color: Colors.white.withValues(alpha: 0.18), width: 1.2),
-                left: BorderSide(
-                    color: Colors.white.withValues(alpha: 0.18), width: 1.2),
-                right: BorderSide(
-                    color: Colors.white.withValues(alpha: 0.18), width: 1.2),
-              ),
-            ),
-            child: Column(
-              children: [
-            // Handle
-            const SizedBox(height: 12),
-            Container(
-              width: 48,
-              height: 5,
-              decoration: BoxDecoration(
-                color: Colors.white24,
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            const SizedBox(height: 16),
-            // Header
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Activity Log',
-                    style: GoogleFonts.hankenGrotesk(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  if (_activityLogs.isNotEmpty)
-                    Text(
-                      '${_activityLogs.length} sessions',
-                      style: GoogleFonts.hankenGrotesk(
-                        color: Colors.white38,
-                        fontSize: 12,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            // Content
-            Expanded(
-              child: _activityLogs.isEmpty
-                  ? _buildEmptyLogs()
-                  : ListView.separated(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      physics: const BouncingScrollPhysics(),
-                      itemCount: _activityLogs.length,
-                      separatorBuilder: (_, _) =>
-                          const SizedBox(height: 12),
-                      itemBuilder: (_, i) =>
-                          _buildLogEntry(_activityLogs[i]),
-                    ),
-            ),
-            const SizedBox(height: 24),
-          ],
-        ),
-      ),
-    ),
-  ),
-);
-}
+    showActivityLog(context, _log);
+  }
 
-  // ── Navigate to Real GPS Map Screen ─────────────────────────────────────────
-  void _showMapSheet() {
+  void _openMap() {
+    // The map would show a Clique's workout as if it could be controlled here.
+    if (_recorder.isBusyWithClique) return;
     HapticFeedback.lightImpact();
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (context) => const RecordMapScreen(),
-      ),
+      MaterialPageRoute(builder: (_) => const RecordMapScreen()),
     );
   }
 
-  Widget _buildEmptyLogs() {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.history_rounded,
-              color: Colors.white12, size: 64),
-          const SizedBox(height: 16),
-          Text(
-            'No sessions yet',
-            style: GoogleFonts.hankenGrotesk(
-              color: Colors.white38,
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Start recording to see your activity history here.',
-            textAlign: TextAlign.center,
-            style: GoogleFonts.hankenGrotesk(
-              color: Colors.white24,
-              fontSize: 13,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  // ── Build ────────────────────────────────────────────────────────────────
 
-  Widget _buildLogEntry(_ActivityLog log) {
-    final String durationStr = _formatTime(log.duration);
-    final String dateStr = _formatLogDate(log.timestamp);
-    final String timeStr =
-        '${log.timestamp.hour.toString().padLeft(2, '0')}:${log.timestamp.minute.toString().padLeft(2, '0')}';
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1A1A1E),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.04)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Row 1: icon + name + timestamp
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: _accent.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(log.activityIcon, color: _accent, size: 20),
-                  ),
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: ListenableBuilder(
+          listenable: _changes,
+          // Spread over the screen where there is room, and scrolled where
+          // there is not, as on a small phone with large text.
+          builder: (context, _) => LayoutBuilder(
+            builder: (context, box) => SingleChildScrollView(
+              physics: const ClampingScrollPhysics(),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: box.maxHeight),
+                child: IntrinsicHeight(
+                  child: Column(
                     children: [
-                      Text(
-                        log.activityName,
-                        style: GoogleFonts.hankenGrotesk(
-                          color: Colors.white,
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                        ),
+                      _buildTopBar(),
+                      const SizedBox(height: 8),
+                      _buildActivityPill(),
+                      const SizedBox(height: 16),
+                      const Spacer(),
+                      _buildTimer(),
+                      const SizedBox(height: 16),
+                      const Spacer(),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: _recorder.finished != null
+                            ? _buildFinishedSummary(_recorder.finished!)
+                            : _buildMetrics(),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '$dateStr · $timeStr',
-                        style: GoogleFonts.hankenGrotesk(
-                          color: Colors.white38,
-                          fontSize: 11,
-                        ),
+                      const SizedBox(height: 16),
+                      const Spacer(),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+                        child: _buildBottomActions(),
                       ),
                     ],
                   ),
-                ],
-              ),
-              Text(
-                durationStr,
-                style: GoogleFonts.anybody(
-                  color: Colors.white70,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
                 ),
               ),
-            ],
+            ),
           ),
-          const SizedBox(height: 14),
-          // Row 2: distance · calories · heart rate chips
-          Row(
-            children: [
-              if (log.distanceKm > 0) ...[
-                _logChip(Icons.map_outlined,
-                    Units.distanceKm(log.distanceKm).toUpperCase()),
-                const SizedBox(width: 10),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopBar() {
+    final logged = _log.saved.length + WorkoutOutbox().waiting.length;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Row(
+        children: [
+          IconButton(
+            // Leaving never ends a workout, and the arrow says so.
+            tooltip: _isRecording ? 'Keep recording in the background' : 'Close',
+            onPressed: () => Navigator.maybePop(context),
+            icon: Icon(
+              _isRecording
+                  ? Icons.keyboard_arrow_down_rounded
+                  : Icons.close_rounded,
+              color: Colors.white,
+              size: _isRecording ? 30 : 24,
+            ),
+          ),
+          const SizedBox(width: 2),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 280),
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.centerLeft,
+                children: [...previous, ?current],
+              ),
+              child: Text(
+                _isPaused
+                    ? 'Paused'
+                    : _isRecording
+                        ? 'Active Tracking'
+                        : 'Record Activity',
+                key: ValueKey((_isRecording, _isPaused)),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.hankenGrotesk(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ),
+          if (_showsDistance && !_recorder.isBusyWithClique)
+            _PressButton(
+              onTap: _openMap,
+              child: const Padding(
+                padding: EdgeInsets.all(8),
+                child: Icon(
+                  Symbols.map_rounded,
+                  color: Colors.white,
+                  size: 24,
+                  weight: 800,
+                  grade: 200,
+                ),
+              ),
+            ),
+          const SizedBox(width: 4),
+          _PressButton(
+            onTap: _openLog,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Icon(
+                    Symbols.format_list_bulleted_rounded,
+                    color: Colors.white,
+                    size: 24,
+                    weight: 800,
+                    grade: 200,
+                  ),
+                ),
+                if (logged > 0)
+                  Positioned(
+                    top: 2,
+                    right: 2,
+                    child: Container(
+                      width: 16,
+                      height: 16,
+                      alignment: Alignment.center,
+                      decoration: const BoxDecoration(
+                        color: _accent,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Text(
+                        logged > 9 ? '9+' : '$logged',
+                        textScaler: TextScaler.noScaling,
+                        style: GoogleFonts.hankenGrotesk(
+                          color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
               ],
-              _logChip(Icons.local_fire_department_outlined,
-                  '${log.calories} KCAL'),
-              const SizedBox(width: 10),
-              if (log.avgHeartRate > 0)
-                _logChip(Icons.favorite_outline_rounded,
-                    '${log.avgHeartRate} BPM'),
-            ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _logChip(IconData icon, String label) {
-    return Row(
+  Widget _buildActivityPill() {
+    return GestureDetector(
+      onTap: _pickActivity,
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 20),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E1E22),
+          borderRadius: BorderRadius.circular(30),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(activityIconFor(_recorder.activity), color: _accent, size: 18),
+            const SizedBox(width: 9),
+            Flexible(
+              child: Text(
+                _recorder.activity.toUpperCase(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.hankenGrotesk(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 0.8,
+                ),
+              ),
+            ),
+            if (!_isRecording) ...[
+              const SizedBox(width: 6),
+              const Icon(
+                Icons.keyboard_arrow_down_rounded,
+                color: Colors.white54,
+                size: 18,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTimer() {
+    // Once stopped, the clock holds the finished time rather than snapping
+    // back to zero.
+    final seconds = _recorder.finished?.summary.elapsed.inSeconds ??
+        (_isRecording ? _live.elapsedSeconds : 0);
+    return Column(
       children: [
-        Icon(icon, color: _accent, size: 13),
-        const SizedBox(width: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              WhenFormat.stopwatch(seconds),
+              style: GoogleFonts.anybody(
+                color: Colors.white,
+                fontSize: 72,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 2,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
         Text(
-          label,
+          'DURATION',
           style: GoogleFonts.hankenGrotesk(
-            color: Colors.white54,
+            color: Colors.white38,
             fontSize: 11,
             fontWeight: FontWeight.bold,
+            letterSpacing: 2.0,
           ),
         ),
       ],
     );
   }
 
-  String _formatLogDate(DateTime dt) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final date = DateTime(dt.year, dt.month, dt.day);
-    if (date == today) return 'Today';
-    if (date == today.subtract(const Duration(days: 1))) return 'Yesterday';
-    const months = [
-      '', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-    ];
-    return '${months[dt.month]} ${dt.day}';
+  Widget _buildMetrics() {
+    final heartRate = _isRecording ? _live.heartRate : 0;
+    final heart = _metricCard(
+      label: 'HEART RATE',
+      icon: Icons.favorite_outline_rounded,
+      // Only from a watch, and only while the reading is recent.
+      value: heartRate > 0 ? '$heartRate' : '--',
+      unit: 'BPM',
+    );
+    final calories = _metricCard(
+      label: 'CALORIES',
+      icon: Icons.local_fire_department_outlined,
+      value: _isRecording ? '${_live.calories}' : '0',
+      unit: 'KCAL',
+    );
+    if (!_showsDistance) return _pair(calories, heart);
+
+    final km = _isRecording ? _live.distanceKm : 0.0;
+    final warning = _isRecording ? _live.locationWarning : null;
+    return Column(
+      children: [
+        if (warning != null) ...[
+          GpsNotice(message: warning, denial: _live.locationDenial),
+          const SizedBox(height: 12),
+        ],
+        _pair(
+          GestureDetector(
+            onTap: _openMap,
+            child: _metricCard(
+              label: 'DISTANCE',
+              icon: Icons.map_outlined,
+              value: Units.fromKm(km).toStringAsFixed(2),
+              unit: Units.distanceUnit.toUpperCase(),
+            ),
+          ),
+          _metricCard(
+            label: 'PACE',
+            icon: Icons.speed_rounded,
+            value: Units.paceClock(
+                _isRecording ? livePace(_live.elapsedSeconds, km) : null),
+            unit: Units.paceUnit.toUpperCase(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _pair(heart, calories),
+      ],
+    );
   }
 
-  // ── Build ────────────────────────────────────────────────────────────────────
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _bg,
-      body: SafeArea(
-        child: Column(
+  Widget _pair(Widget left, Widget right) => Row(
+        children: [
+          Expanded(child: left),
+          const SizedBox(width: 12),
+          Expanded(child: right),
+        ],
+      );
+
+  Widget _buildBottomActions() {
+    final Widget actions;
+    final String state;
+    if (_recorder.isBusyWithClique) {
+      state = 'clique';
+      actions = _buildCliqueNotice();
+    } else if (!_isRecording) {
+      state = 'idle';
+      actions = _wideButton(
+        'START ACTIVITY',
+        icon: Icons.play_arrow_rounded,
+        onTap: _onStart,
+      );
+    } else if (!_isPaused) {
+      state = 'active';
+      actions = _roundButton(
+        Icons.pause_rounded,
+        const Color(0xFF2A2A2D),
+        _onTogglePause,
+        label: 'Pause',
+      );
+    } else {
+      state = 'paused';
+      actions = Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _roundButton(
+                Icons.play_arrow_rounded,
+                const Color(0xFF1B8A3A),
+                _onTogglePause,
+                label: 'Resume',
+              ),
+              const SizedBox(width: 32),
+              _roundButton(
+                Icons.stop_rounded,
+                const Color(0xFF7A1B1B),
+                _onStop,
+                label: 'Finish and save',
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: () => confirmDiscardWorkout(context),
+            child: Text(
+              'Discard workout',
+              style: GoogleFonts.hankenGrotesk(
+                color: Colors.white54,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 260),
+      child: KeyedSubtree(key: ValueKey(state), child: actions),
+    );
+  }
+
+  Widget _buildCliqueNotice() {
+    return Column(
+      children: [
+        Text(
+          "You're recording a Clique. Finish it before starting your own workout.",
+          textAlign: TextAlign.center,
+          style: GoogleFonts.hankenGrotesk(
+            color: Colors.white70,
+            fontSize: 13,
+            height: 1.4,
+          ),
+        ),
+        const SizedBox(height: 14),
+        _wideButton('OPEN CLIQUE', onTap: () => openLiveClique(context, _live)),
+      ],
+    );
+  }
+
+  Widget _wideButton(String label, {IconData? icon, required VoidCallback onTap}) {
+    return _PressButton(
+      onTap: onTap,
+      child: Container(
+        width: double.infinity,
+        height: 56,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        decoration: BoxDecoration(
+          color: _accent,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            // ── Top Bar ────────────────────────────────────────────────────
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  // Left: close + animated title
-                  Row(
-                    children: [
-                      GestureDetector(
-                        onTap: () {
-                          if (_isRecording) _onStopPressed();
-                          Navigator.pop(context);
-                        },
-                        child:
-                            const Icon(Icons.close_rounded, color: Colors.white, size: 24),
-                      ),
-                      const SizedBox(width: 14),
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 280),
-                        transitionBuilder: (child, anim) =>
-                            FadeTransition(opacity: anim, child: child),
-                        child: Text(
-                          _isRecording ? 'Active Tracking' : 'Record Activity',
-                          key: ValueKey(_isRecording),
-                          style: GoogleFonts.hankenGrotesk(
-                            color: Colors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  // Right: map + log buttons
-                  Row(
-                    children: [
-                      // Map Button (Only for GPS Activities)
-                      if (_isGpsActivity) ...[
-                        _PressButton(
-                          onTap: _showMapSheet,
-                          child: const Padding(
-                            padding: EdgeInsets.all(8),
-                            child: Icon(
-                              Symbols.map_rounded,
-                              color: Colors.white,
-                              size: 24,
-                              weight: 800,
-                              grade: 200,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      // Log button with count badge
-                      _PressButton(
-                        onTap: _showLogsSheet,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            const Padding(
-                              padding: EdgeInsets.all(8),
-                              child: Icon(
-                                Symbols.format_list_bulleted_rounded,
-                                color: Colors.white,
-                                size: 24,
-                                weight: 800,
-                                grade: 200,
-                              ),
-                            ),
-                            if (_activityLogs.isNotEmpty)
-                              Positioned(
-                                top: 2,
-                                right: 2,
-                                child: Container(
-                                  width: 16,
-                                  height: 16,
-                                  decoration: BoxDecoration(
-                                    color: _accent,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Center(
-                                    child: Text(
-                                      _activityLogs.length > 9
-                                          ? '9+'
-                                          : '${_activityLogs.length}',
-                                      style: GoogleFonts.hankenGrotesk(
-                                        color: Colors.white,
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 8),
-
-            // ── Activity Selector Pill ─────────────────────────────────────
-            GestureDetector(
-              onTap: _showActivityPickerSheet,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1E1E22),
-                  borderRadius: BorderRadius.circular(30),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(_selectedActivityIcon, color: _accent, size: 18),
-                    const SizedBox(width: 9),
-                    Text(
-                      _selectedActivityName.toUpperCase(),
-                      style: GoogleFonts.hankenGrotesk(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 0.8,
-                      ),
-                    ),
-                    if (!_isRecording) ...[
-                      const SizedBox(width: 6),
-                      const Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        color: Colors.white54,
-                        size: 18,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-
-            const Spacer(),
-
-            // ── Big Timer ─────────────────────────────────────────────────
-            Column(
-              children: [
-                Text(
-                  // Once stopped, the clock holds the finished time rather
-                  // than snapping back to zero.
-                  _finished?.durationLabel ?? _formatTime(_elapsedSeconds),
-                  style: GoogleFonts.anybody(
-                    color: Colors.white,
-                    fontSize: 72,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 2,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'DURATION',
+            if (icon != null) ...[
+              Icon(icon, color: Colors.white, size: 22),
+              const SizedBox(width: 8),
+            ],
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
                   style: GoogleFonts.hankenGrotesk(
-                    color: Colors.white38,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 2.0,
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
                   ),
-                ),
-              ],
-            ),
-
-            const Spacer(),
-
-            // ── Finished workout, or the live metrics grid ─────────────
-            if (_finished != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: _buildFinishedSummary(),
-              )
-            else
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Column(
-                children: [
-                  if (_isGpsActivity) ...[
-                    if (_locationWarning != null) ...[
-                      Row(
-                        children: [
-                          Icon(Icons.location_off_rounded,
-                              color: _accent, size: 16),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _locationWarning!,
-                              style: GoogleFonts.hankenGrotesk(
-                                color: Colors.white70,
-                                fontSize: 12,
-                                height: 1.3,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    Row(
-                      children: [
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: _showMapSheet,
-                            child: _metricCard(
-                              label: 'DISTANCE',
-                              icon: Icons.map_outlined,
-                              value: _isRecording
-                                  ? Units.fromKm(_activeDistance).toStringAsFixed(2)
-                                  : '0.00',
-                              unit: Units.distanceUnit.toUpperCase(),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _metricCard(
-                            label: 'PACE',
-                            icon: Icons.speed_rounded,
-                            value: _isRecording ? _getPace() : "-'--\"",
-                            unit: Units.paceUnit.toUpperCase(),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _metricCard(
-                            label: 'HEART RATE',
-                            icon: Icons.favorite_outline_rounded,
-                            value: _isRecording && _activeHeartRate > 0 ? '$_activeHeartRate' : '--',
-                            unit: 'BPM',
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _metricCard(
-                            label: 'CALORIES',
-                            icon: Icons.local_fire_department_outlined,
-                            value: _isRecording ? '$_activeCalories' : '0',
-                            unit: 'KCAL',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ] else ...[
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _metricCard(
-                            label: 'CALORIES',
-                            icon: Icons.local_fire_department_outlined,
-                            value: _isRecording ? '$_activeCalories' : '0',
-                            unit: 'KCAL',
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _metricCard(
-                            label: 'HEART RATE',
-                            icon: Icons.favorite_outline_rounded,
-                            value: _isRecording && _activeHeartRate > 0 ? '$_activeHeartRate' : '--',
-                            unit: 'BPM',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-            ),
-
-            const Spacer(),
-
-            // ── Bottom Action Area ─────────────────────────────────────────
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 380),
-                switchInCurve: Curves.easeOutBack,
-                switchOutCurve: Curves.easeIn,
-                transitionBuilder: (child, animation) {
-                  return ScaleTransition(
-                    scale: animation,
-                    child: FadeTransition(opacity: animation, child: child),
-                  );
-                },
-                child: KeyedSubtree(
-                  key: ValueKey(_isRecording
-                      ? (_isPaused ? 'paused' : 'active')
-                      : 'idle'),
-                  child: _buildBottomActions(),
                 ),
               ),
             ),
@@ -1044,142 +537,52 @@ class _RecordScreenState extends State<RecordScreen>
     );
   }
 
-  Widget _buildBottomActions() {
-    // Pre-activity → big orange START button
-    if (!_isRecording) {
-      return _PressButton(
-        onTap: _onStartPressed,
+  Widget _roundButton(
+    IconData icon,
+    Color color,
+    VoidCallback onTap, {
+    required String label,
+  }) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: _PressButton(
+        onTap: onTap,
         child: Container(
-          width: double.infinity,
-          height: 56,
-          decoration: BoxDecoration(
-            color: _accent,
-            borderRadius: BorderRadius.circular(999),
-            boxShadow: [
-              BoxShadow(
-                color: _accent.withValues(alpha: 0.45),
-                blurRadius: 20,
-                spreadRadius: 0,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 22),
-              const SizedBox(width: 8),
-              Text(
-                'START ACTIVITY',
-                style: GoogleFonts.hankenGrotesk(
-                  color: Colors.white,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.6,
-                ),
-              ),
-            ],
-          ),
+          width: 70,
+          height: 70,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          child: Icon(icon, color: Colors.white, size: 30),
         ),
-      );
-    }
-
-    // Active (not paused) → single pause circle
-    if (!_isPaused) {
-      return Center(
-        child: _PressButton(
-          onTap: _onPausePressed,
-          child: Container(
-            width: 70,
-            height: 70,
-            decoration: BoxDecoration(
-              color: const Color(0xFF2A2A2D),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.5),
-                  blurRadius: 20,
-                  spreadRadius: 2,
-                ),
-              ],
-            ),
-            child: const Icon(Icons.pause_rounded, color: Colors.white, size: 30),
-          ),
-        ),
-      );
-    }
-
-    // Paused → green resume circle + dark-red stop circle
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        // Resume (green)
-        _PressButton(
-          onTap: _onResumePressed,
-          child: Container(
-            width: 70,
-            height: 70,
-            decoration: BoxDecoration(
-              color: const Color(0xFF1B8A3A),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.green.withValues(alpha: 0.35),
-                  blurRadius: 20,
-                  spreadRadius: 2,
-                ),
-              ],
-            ),
-            child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30),
-          ),
-        ),
-        const SizedBox(width: 32),
-        // Stop (dark red)
-        _PressButton(
-          onTap: _onStopPressed,
-          child: Container(
-            width: 70,
-            height: 70,
-            decoration: BoxDecoration(
-              color: const Color(0xFF7A1B1B),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.red.withValues(alpha: 0.30),
-                  blurRadius: 20,
-                  spreadRadius: 2,
-                ),
-              ],
-            ),
-            child: const Icon(Icons.stop_rounded, color: Colors.white, size: 30),
-          ),
-        ),
-      ],
+      ),
     );
   }
 
   /// The just-finished workout, with the option to share it as a post.
-  Widget _buildFinishedSummary() {
-    final finished = _finished!;
-    final pace = finished.paceLabel;
+  Widget _buildFinishedSummary(FinishedWorkout finished) {
+    final summary = finished.summary;
+    final outbox = WorkoutOutbox();
+    final isSaved = finished.saved != null;
+    final refusal = outbox.find(finished.id)?.refusal;
+    final isSending = !isSaved && refusal == null && outbox.isUploading;
+    final km = _showsDistance ? summary.distanceKm : 0.0;
 
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: _cardBg,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _accent.withValues(alpha: 0.3)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(finished.icon, color: _accent, size: 20),
+              Icon(activityIconFor(summary.activityType), color: _accent, size: 20),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '${finished.name} complete',
+                  '${summary.activityType} complete',
                   style: GoogleFonts.hankenGrotesk(
                     color: Colors.white,
                     fontSize: 15,
@@ -1187,7 +590,7 @@ class _RecordScreenState extends State<RecordScreen>
                   ),
                 ),
               ),
-              if (_isSavingFinished)
+              if (isSending)
                 const SizedBox(
                   width: 14,
                   height: 14,
@@ -1199,27 +602,47 @@ class _RecordScreenState extends State<RecordScreen>
           const SizedBox(height: 16),
           Row(
             children: [
-              if (finished.distanceKm > 0)
+              if (km > 0) ...[
                 Expanded(
                   child: _summaryStat(
                       'DISTANCE',
-                      Units.fromKm(finished.distanceKm).toStringAsFixed(2),
+                      Units.fromKm(km).toStringAsFixed(2),
                       Units.distanceUnit.toUpperCase()),
                 ),
-              if (pace != null)
-                Expanded(child: _summaryStat('PACE', pace, Units.paceUnit.toUpperCase())),
+                Expanded(
+                  child: _summaryStat(
+                      'PACE',
+                      Units.paceClock(livePace(summary.elapsed.inSeconds, km)),
+                      Units.paceUnit.toUpperCase()),
+                ),
+              ],
               Expanded(
-                child: _summaryStat(
-                    'CALORIES', '${finished.calories}', 'KCAL'),
+                child: _summaryStat('CALORIES', '${summary.calories}', 'KCAL'),
               ),
             ],
           ),
+          if (!isSaved && !isSending) ...[
+            const SizedBox(height: 14),
+            Text(
+              refusal == null
+                  ? "Saved on this phone. It uploads by itself when you're back online."
+                  : 'Saved on this phone, but Fitrybe could not accept it: $refusal',
+              style: GoogleFonts.hankenGrotesk(
+                color: Colors.white54,
+                fontSize: 12.5,
+                height: 1.4,
+              ),
+            ),
+          ],
           const SizedBox(height: 18),
           Row(
             children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed: _dismissSummary,
+                  onPressed: () {
+                    HapticFeedback.lightImpact();
+                    _recorder.dismissFinished();
+                  },
                   style: OutlinedButton.styleFrom(
                     side: const BorderSide(color: Colors.white24),
                     shape: const StadiumBorder(),
@@ -1238,12 +661,14 @@ class _RecordScreenState extends State<RecordScreen>
               Expanded(
                 flex: 2,
                 child: ElevatedButton.icon(
-                  // Sharing tags the post with this workout, which needs the
-                  // id the server assigns — so it waits for the save.
-                  onPressed: finished.saved == null ? null : _shareFinished,
+                  // A post is tagged with the id the server gives the workout,
+                  // so sharing waits for it to be uploaded.
+                  onPressed: isSaved ? _shareFinished : null,
                   icon: const Icon(Icons.ios_share_rounded, size: 18),
                   label: Text(
-                    _isSavingFinished ? 'Saving…' : 'Share as post',
+                    isSending ? 'Saving…' : 'Share as post',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.hankenGrotesk(
                       fontWeight: FontWeight.bold,
                     ),
@@ -1253,6 +678,7 @@ class _RecordScreenState extends State<RecordScreen>
                     foregroundColor: Colors.white,
                     disabledBackgroundColor: _accent.withValues(alpha: 0.3),
                     disabledForegroundColor: Colors.white54,
+                    elevation: 0,
                     shape: const StadiumBorder(),
                     padding: const EdgeInsets.symmetric(vertical: 13),
                   ),
@@ -1279,7 +705,11 @@ class _RecordScreenState extends State<RecordScreen>
           ),
         ),
         const SizedBox(height: 3),
-        Row(
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Row(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.baseline,
           textBaseline: TextBaseline.alphabetic,
           children: [
@@ -1301,6 +731,7 @@ class _RecordScreenState extends State<RecordScreen>
               ),
             ),
           ],
+        ),
         ),
       ],
     );
@@ -1324,21 +755,26 @@ class _RecordScreenState extends State<RecordScreen>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
+              Flexible(child: Text(
                 label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: GoogleFonts.hankenGrotesk(
                   color: Colors.white38,
                   fontSize: 10,
                   fontWeight: FontWeight.bold,
                   letterSpacing: 0.8,
                 ),
-              ),
+              )),
               Icon(icon, color: _accent, size: 17),
             ],
           ),
           const SizedBox(height: 14),
-          RichText(
-            text: TextSpan(
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text.rich(
+            TextSpan(
               children: [
                 TextSpan(
                   text: value,
@@ -1359,10 +795,110 @@ class _RecordScreenState extends State<RecordScreen>
               ],
             ),
           ),
+          ),
         ],
       ),
     );
   }
+}
+
+/// Minutes per kilometre so far. Null until there is enough ground for it to
+/// mean anything.
+double? livePace(int seconds, double km) =>
+    km < 0.05 || seconds <= 0 ? null : seconds / 60 / km;
+
+/// Ends the running workout and saves it, asking first when it is so short
+/// that it was probably started by accident. True when it was ended.
+Future<bool> stopWorkout(BuildContext context) async {
+  final recorder = SoloRecorder();
+  final elapsed = LiveSession().elapsed;
+  if (elapsed < SoloRecorder.shortWorkout) {
+    final save = await _ask(
+      context,
+      title: 'Save this workout?',
+      message: 'It is only ${elapsed.inSeconds} seconds long.',
+      yes: 'Save',
+      no: 'Discard',
+      noIsDestructive: true,
+    );
+    if (save == null) return false;
+    if (!save) {
+      await recorder.discard();
+      return true;
+    }
+  }
+  await recorder.finish();
+  return true;
+}
+
+/// Throws the running workout away once the athlete has confirmed it.
+Future<bool> confirmDiscardWorkout(BuildContext context) async {
+  HapticFeedback.mediumImpact();
+  final discard = await _ask(
+    context,
+    title: 'Discard this workout?',
+    message: 'Its time, distance and route are deleted. This cannot be undone.',
+    yes: 'Discard',
+    no: 'Keep it',
+    yesIsDestructive: true,
+  );
+  if (discard != true) return false;
+  await SoloRecorder().discard();
+  return true;
+}
+
+/// Asks a yes or no question. Null when it was dismissed without an answer.
+Future<bool?> _ask(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required String yes,
+  required String no,
+  bool yesIsDestructive = false,
+  bool noIsDestructive = false,
+}) {
+  Widget button(BuildContext ctx, String label, bool answer, bool destructive) =>
+      TextButton(
+        onPressed: () => Navigator.pop(ctx, answer),
+        child: Text(
+          label,
+          style: GoogleFonts.hankenGrotesk(
+            color: destructive
+                ? Colors.redAccent
+                : answer
+                    ? const Color(0xFFFF5722)
+                    : Colors.white54,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      );
+  return showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: const Color(0xFF1B1B1E),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: Text(
+        title,
+        style: GoogleFonts.hankenGrotesk(
+          color: Colors.white,
+          fontWeight: FontWeight.bold,
+          fontSize: 17,
+        ),
+      ),
+      content: Text(
+        message,
+        style: GoogleFonts.hankenGrotesk(
+          color: Colors.white70,
+          fontSize: 13.5,
+          height: 1.4,
+        ),
+      ),
+      actions: [
+        button(ctx, no, false, noIsDestructive),
+        button(ctx, yes, true, yesIsDestructive),
+      ],
+    ),
+  );
 }
 
 // ── Reusable press-scale button widget ────────────────────────────────────────
@@ -1418,97 +954,6 @@ class _PressButtonState extends State<_PressButton>
       onTapUp: _onUp,
       onTapCancel: _onCancel,
       child: ScaleTransition(scale: _scale, child: widget.child),
-    );
-  }
-}
-
-// ── Activity Log Data Model ───────────────────────────────────────────────────
-/// A workout that has just been stopped, held on screen until dismissed.
-///
-/// [saved] is filled in once the server accepts it; sharing needs the id it
-/// returns in order to tag the post.
-class _FinishedActivity {
-  final String name;
-  final IconData icon;
-  final int durationSeconds;
-  final double distanceKm;
-  final int calories;
-  final int avgHeartRate;
-  Map<String, dynamic>? saved;
-
-  _FinishedActivity({
-    required this.name,
-    required this.icon,
-    required this.durationSeconds,
-    required this.distanceKm,
-    required this.calories,
-    required this.avgHeartRate,
-  });
-
-  String get durationLabel {
-    final h = durationSeconds ~/ 3600;
-    final m = (durationSeconds % 3600) ~/ 60;
-    final s = durationSeconds % 60;
-    if (h > 0) {
-      return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
-    }
-    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
-  }
-
-  /// Average pace, or null when no distance was recorded to derive it from.
-  String? get paceLabel {
-    if (distanceKm < 0.01) return null;
-    final minPerKm = (durationSeconds / 60) / distanceKm;
-    final min = minPerKm.floor();
-    final sec = ((minPerKm - min) * 60).round();
-    if (sec == 60) return '${min + 1}:00';
-    return '$min:${sec.toString().padLeft(2, '0')}';
-  }
-}
-
-class _ActivityLog {
-  final String activityName;
-  final IconData activityIcon;
-  final int duration; // seconds
-  final double distanceKm;
-  final int calories;
-  final int avgHeartRate;
-  final DateTime timestamp;
-
-  const _ActivityLog({
-    required this.activityName,
-    required this.activityIcon,
-    required this.duration,
-    required this.distanceKm,
-    required this.calories,
-    required this.avgHeartRate,
-    required this.timestamp,
-  });
-
-  /// Builds a log row from a saved activity returned by the API.
-  factory _ActivityLog.fromApi(Map<String, dynamic> a) {
-    final type = '${a['type'] ?? 'Workout'}';
-    return _ActivityLog(
-      activityName: '${a['title'] ?? type}',
-      activityIcon: switch (type.toLowerCase()) {
-        // 'trail running' is retired — the migration folds those rows into
-        // Running — but this is display only, so it costs nothing to keep the
-        // mapping for anything the migration has not reached yet.
-        'run' || 'running' || 'trail running' => Icons.directions_run_rounded,
-        'ride' || 'cycling' => Icons.pedal_bike_rounded,
-        'walk' || 'walking' => Icons.directions_walk_rounded,
-        'hike' || 'hiking' => Icons.hiking_rounded,
-        'swim' || 'swimming' => Icons.pool_rounded,
-        'rowing' => Icons.rowing_rounded,
-        _ => Icons.fitness_center_rounded,
-      },
-      duration: ((a['duration'] as num?) ?? 0).toInt(),
-      distanceKm: ((a['distance'] as num?) ?? 0) / 1000,
-      calories: ((a['calories'] as num?) ?? 0).toInt(),
-      avgHeartRate: 0,
-      timestamp:
-          DateTime.tryParse('${a['createdAt'] ?? ''}')?.toLocal() ??
-              DateTime.now(),
     );
   }
 }

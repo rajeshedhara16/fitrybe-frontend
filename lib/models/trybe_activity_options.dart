@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'record_activities.dart';
+
 /// Activities a Trybe can say it is about, shared by creating and editing one so
 /// the two screens can never offer different lists.
 const List<({String name, IconData icon})> trybeActivityOptions = [
@@ -50,6 +52,8 @@ IconData activityIconFor(String? activity) {
       return option.icon;
     }
   }
+  final recorded = recordActivityNamed(clean);
+  if (recorded != null) return recorded.icon;
   if (clean.contains('run')) return Icons.directions_run_rounded;
   if (clean.contains('walk')) return Icons.directions_walk_rounded;
   if (clean.contains('cycle') || clean.contains('bike') || clean.contains('ride')) {

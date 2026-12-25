@@ -103,6 +103,18 @@ class Units {
     return '$mins:${secs.toString().padLeft(2, '0')} $paceUnit';
   }
 
+  /// Pace as the recorder draws it, 5'42", with the unit shown beside it.
+  /// Dashes stand in for no pace, or one so slow it says nothing.
+  static String paceClock(num? minutesPerKm) {
+    const none = '--';
+    if (minutesPerKm == null || !minutesPerKm.isFinite || minutesPerKm <= 0) {
+      return none;
+    }
+    final seconds = (paceFrom(minutesPerKm) * 60).round();
+    if (seconds >= 100 * 60) return none;
+    return "${seconds ~/ 60}'${(seconds % 60).toString().padLeft(2, '0')}\"";
+  }
+
   // ── Speed ─────────────────────────────────────────────────────────────────
 
   static String get speedUnit => isImperial ? 'mph' : 'km/h';

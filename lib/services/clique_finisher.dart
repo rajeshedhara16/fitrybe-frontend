@@ -114,6 +114,9 @@ class CliqueFinisher {
       'calories': summary.calories,
       if (km > 0.01) 'avgPace': (seconds / 60) / km,
       if (summary.route.isNotEmpty) 'routeData': summary.route,
+      'avgHeartRate': ?summary.averageHeartRate,
+      'startTime': summary.startedAt.toUtc().toIso8601String(),
+      'endTime': summary.endedAt.toUtc().toIso8601String(),
       // Marks it as a Clique workout, which keeps it out of the solo
       // recorder's history while it still counts towards stats and goals.
       'cliqueSessionId': ?summary.sessionId,

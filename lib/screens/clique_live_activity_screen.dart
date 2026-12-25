@@ -10,6 +10,7 @@ import '../services/socket_service.dart';
 import '../models/activity_kinds.dart';
 import '../services/clique_finisher.dart';
 import '../services/live_session.dart';
+import '../widgets/gps_notice.dart';
 import '../widgets/state_views.dart';
 import '../widgets/user_avatar.dart';
 import 'create_post_screen.dart';
@@ -240,7 +241,7 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
     _loadSession();
     _joinTelemetryRoom();
     _live.notifier.addListener(_onLiveChanged);
-    _live.isViewOpen = true;
+    _live.setViewOpen(LiveMode.clique, true);
     // Knowing which sessions are already finished decides whether this screen
     // offers to start one.
     _live.loadFinished().then((_) {
@@ -574,7 +575,7 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
   @override
   void dispose() {
     _live.notifier.removeListener(_onLiveChanged);
-    _live.isViewOpen = false;
+    _live.setViewOpen(LiveMode.clique, false);
     // Only this screen's own handlers: the Clique tab listens to the same
     // events and must keep hearing them.
     SocketService()
@@ -1987,7 +1988,7 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
                           ],
                           Expanded(
                             child: _buildBentoCard(
-                              'AVG BPM',
+                              'HEART RATE',
                               _activeHeartRate > 0 ? '$_activeHeartRate' : '--',
                               'bpm',
                             ),
@@ -1996,22 +1997,9 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
                       ),
                       if (_locationWarning != null) ...[
                         const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Icon(Icons.location_off_rounded,
-                                color: _accent, size: 16),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                _locationWarning!,
-                                style: GoogleFonts.hankenGrotesk(
-                                  color: Colors.white70,
-                                  fontSize: 12,
-                                  height: 1.3,
-                                ),
-                              ),
-                            ),
-                          ],
+                        GpsNotice(
+                          message: _locationWarning!,
+                          denial: _live.state.locationDenial,
                         ),
                       ],
                       const SizedBox(height: 24),

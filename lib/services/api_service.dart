@@ -428,6 +428,7 @@ class ApiService {
     String? source,
     String? cliqueSessionId,
     int limit = 20,
+    bool throwOnError = false,
   }) async {
     final res = await _client.get('/activities${_query({
           'userId': userId,
@@ -436,6 +437,7 @@ class ApiService {
           'cliqueSessionId': cliqueSessionId,
           'limit': limit,
         })}');
+    if (throwOnError) _ensureOk(res);
     return _listOf(res, 'activities');
   }
 
@@ -453,6 +455,17 @@ class ApiService {
     if (throwOnError) return _ensureOk(res);
     if (res.statusCode >= 300) return const {};
     return _decodeMap(res);
+  }
+
+  /// One workout in full, its route included. Null when it cannot be loaded.
+  static Future<Map<String, dynamic>?> getActivity(String activityId) async {
+    try {
+      final res = await _client.get('/activities/$activityId');
+      if (res.statusCode >= 300) return null;
+      return _decodeMap(res)['activity'] as Map<String, dynamic>?;
+    } on NetworkException {
+      return null;
+    }
   }
 
   static Future<bool> deleteActivity(String activityId) async {

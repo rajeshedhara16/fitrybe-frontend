@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
+import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/activity_kinds.dart';
@@ -9,6 +11,7 @@ import 'api_service.dart';
 import 'calorie_estimator.dart';
 import 'health_service.dart';
 import 'location_tracker.dart';
+import 'phone_store.dart';
 import 'socket_service.dart';
 
 /// Whether a running workout is solo or part of a Clique.
@@ -29,6 +32,7 @@ class LiveSessionState {
     this.calories = 0,
     this.heartRate = 0,
     this.locationWarning,
+    this.locationDenial,
     this.goalType,
     this.goalProgress,
   });
@@ -48,6 +52,9 @@ class LiveSessionState {
 
   /// Why distance is not moving, when location could not be used.
   final String? locationWarning;
+
+  /// Set when the athlete can put that right in the phone's settings.
+  final LocationDenial? locationDenial;
 
   /// The session's goal, when it has one: Distance, Duration or Calories.
   final String? goalType;
@@ -72,6 +79,9 @@ class LiveSessionSummary {
     required this.distanceMetres,
     required this.calories,
     required this.route,
+    required this.startedAt,
+    required this.endedAt,
+    this.averageHeartRate,
   });
 
   final LiveMode mode;
@@ -82,6 +92,14 @@ class LiveSessionSummary {
   final double distanceMetres;
   final int calories;
   final List<Map<String, double>> route;
+  final DateTime startedAt;
+
+  /// When it stopped being recorded. A workout finished after a long pause
+  /// ended when the pause began.
+  final DateTime endedAt;
+
+  /// From a watch, when one was measuring during the workout.
+  final int? averageHeartRate;
 
   double get distanceKm => distanceMetres / 1000;
 }
@@ -99,6 +117,7 @@ class LiveSession {
   factory LiveSession() => _instance;
 
   static const _key = 'fitrybe_live_session';
+  static const _routeName = 'live_route';
   static const _finishedKey = 'fitrybe_finished_sessions';
 
   /// How many finished Cliques are remembered. Only enough to cover the ones
@@ -117,6 +136,18 @@ class LiveSession {
   /// workout the moment the first one was saved.
   static const restartGuard = Duration(seconds: 30);
 
+  /// Distance and route are written to disk no more often than this. A crash
+  /// costs a few seconds of them at most.
+  static const saveInterval = Duration(seconds: 5);
+
+  /// How long without a usable fix before the athlete is told.
+  static const weakSignalAfter = Duration(seconds: 30);
+
+  static const _heartRateInterval = Duration(seconds: 30);
+
+  /// Older than this, a reading is not what the heart is doing now.
+  static const _heartRateFresh = Duration(minutes: 5);
+
   /// Overridable so the clock can be tested without waiting for real time.
   @visibleForTesting
   static DateTime Function() clock = DateTime.now;
@@ -124,7 +155,7 @@ class LiveSession {
   final ValueNotifier<LiveSessionState> notifier =
       ValueNotifier<LiveSessionState>(const LiveSessionState());
 
-  final LocationTracker tracker = LocationTracker();
+  final LocationTracker tracker = LocationTracker(now: () => clock());
 
   Timer? _ticker;
   Timer? _telemetry;
@@ -141,6 +172,21 @@ class LiveSession {
   /// zero each run, so the total is this plus whatever it has measured since.
   double _baseDistanceMetres = 0;
   String? _locationWarning;
+  LocationDenial? _locationDenial;
+  bool _startingGps = false;
+  DateTime? _lastSaveAt;
+
+  /// How many of the tracker's points are already on disk.
+  int _routeSaved = 0;
+  bool _isFinishing = false;
+
+  /// Goes up as each workout starts and ends, so that setting one up, which
+  /// takes a moment, notices when it has already been stopped.
+  int _workout = 0;
+
+  int _heartRate = 0;
+  int? _averageHeartRate;
+  DateTime? _heartRateAskedAt;
   String? _goalType;
   double? _goalTarget;
   String? _lastFinishedSessionId;
@@ -152,15 +198,19 @@ class LiveSession {
   final List<String> _finishedSessions = [];
   bool _finishedLoaded = false;
 
-  bool _isViewOpen = false;
+  final Set<LiveMode> _openViews = {};
 
-  /// Set by the screen showing this session, so the return banner knows to
-  /// stay out of the way while the athlete is already looking at it.
-  bool get isViewOpen => _isViewOpen;
-  set isViewOpen(bool value) {
-    if (_isViewOpen == value) return;
-    _isViewOpen = value;
-    _publish();
+  /// Whether the screen for the running workout is open, so the return banner
+  /// knows to stay out of the way. The recorder being open says nothing about
+  /// a Clique: it used to count, and a Clique then never ended by itself.
+  bool get isViewOpen => _openViews.contains(_mode);
+
+  /// Called by a recording screen as it opens and closes. That happens while
+  /// the app is building, so listeners hear about it just after.
+  void setViewOpen(LiveMode mode, bool open) {
+    if (open ? _openViews.add(mode) : _openViews.remove(mode)) {
+      scheduleMicrotask(_publish);
+    }
   }
 
   /// Whether this athlete has already finished that Clique.
@@ -229,7 +279,7 @@ class LiveSession {
     String? goalType,
     double? goalTarget,
   }) async {
-    if (isActive) return;
+    if (isActive || _isFinishing) return;
 
     // The one just saved does not come straight back.
     if (sessionId != null &&
@@ -242,6 +292,7 @@ class LiveSession {
     _goalType = goalType;
     _goalTarget = goalTarget;
 
+    final workout = ++_workout;
     _mode = mode;
     _sessionId = sessionId;
     _activityType = activityType;
@@ -250,15 +301,16 @@ class LiveSession {
     _pausedAt = null;
     _pausedTotal = Duration.zero;
     _baseDistanceMetres = 0;
-    _locationWarning = null;
+    _resetReadings();
     tracker.reset();
-    tracker.isPaused = false;
 
     _publish();
-    await _save();
     _startTicker();
-    await _beginTracking();
+    await PhoneStore.delete(_routeName);
+    await _save();
+    if (workout != _workout) return;
     _startTelemetry();
+    await _beginTracking();
   }
 
   /// Sets the goal after the fact, for a session whose details arrive from the
@@ -311,8 +363,26 @@ class LiveSession {
   /// [maxElapsed] caps the time recorded. A 1-minute goal noticed a few
   /// seconds late, because the phone was busy or the app was in the
   /// background, is still saved as 1 minute.
-  Future<LiveSessionSummary?> finish({Duration? maxElapsed}) async {
-    if (!isActive) return null;
+  ///
+  /// [keep] is given the summary before the workout is cleared off the phone,
+  /// so there is no moment in which being killed would lose it.
+  Future<LiveSessionSummary?> finish({
+    Duration? maxElapsed,
+    Future<void> Function(LiveSessionSummary summary)? keep,
+  }) async {
+    if (!isActive || _isFinishing) return null;
+    _isFinishing = true;
+    try {
+      return await _finish(maxElapsed, keep);
+    } finally {
+      _isFinishing = false;
+    }
+  }
+
+  Future<LiveSessionSummary> _finish(
+    Duration? maxElapsed,
+    Future<void> Function(LiveSessionSummary summary)? keep,
+  ) async {
 
     var time = elapsed;
     if (maxElapsed != null && time > maxElapsed) time = maxElapsed;
@@ -326,7 +396,11 @@ class LiveSession {
       distanceMetres: distanceMetres,
       calories: _caloriesFor(time),
       route: tracker.routeAsJson(),
+      startedAt: _startedAt!,
+      endedAt: _startedAt!.add(_pausedTotal + time),
+      averageHeartRate: _averageHeartRate,
     );
+    await keep?.call(summary);
 
     _lastFinishedSessionId = _sessionId;
     _lastFinishedAt = clock();
@@ -336,9 +410,18 @@ class LiveSession {
   }
 
   /// Drops the workout without saving it, for a session that was abandoned.
-  Future<void> discard() => _stopEverything();
+  Future<void> discard() async {
+    if (_isFinishing) return;
+    _isFinishing = true;
+    try {
+      await _stopEverything();
+    } finally {
+      _isFinishing = false;
+    }
+  }
 
   Future<void> _stopEverything() async {
+    _workout++;
     _ticker?.cancel();
     _ticker = null;
     _telemetry?.cancel();
@@ -350,7 +433,7 @@ class LiveSession {
     _pausedTotal = Duration.zero;
     _baseDistanceMetres = 0;
     _sessionId = null;
-    _locationWarning = null;
+    _resetReadings();
     _goalType = null;
     _goalTarget = null;
 
@@ -361,13 +444,23 @@ class LiveSession {
     } catch (e) {
       debugPrint('LiveSession clear error: $e');
     }
+    await PhoneStore.delete(_routeName);
+  }
+
+  void _resetReadings() {
+    _locationWarning = null;
+    _locationDenial = null;
+    _lastSaveAt = null;
+    _routeSaved = 0;
+    _heartRate = 0;
+    _averageHeartRate = null;
+    _heartRateAskedAt = null;
   }
 
   /// Picks a workout back up after the app was killed mid-session.
   ///
   /// The clock continues from the stored start time. Distance measured before
-  /// the restart is kept as a baseline; the route from that leg is gone, since
-  /// holding every point on disk is not worth the writes.
+  /// the restart is kept as a baseline, and the route up to then is put back.
   Future<void> restore() async {
     if (isActive) return;
     await loadFinished();
@@ -403,6 +496,12 @@ class LiveSession {
         }
       }
 
+      // Checking on the Clique took a moment; one may have been started since.
+      if (isActive) return;
+      final route = _parseRoute(await PhoneStore.read(_routeName));
+      if (isActive) return;
+
+      _workout++;
       _mode = mode;
       _sessionId = storedSessionId;
       _activityType = '${data['activityType'] ?? 'Running'}';
@@ -415,13 +514,16 @@ class LiveSession {
       _goalType = data['goalType'] as String?;
       _goalTarget = (data['goalTarget'] as num?)?.toDouble();
 
+      _resetReadings();
       tracker.reset();
+      tracker.restoreRoute(route);
+      _routeSaved = route.length;
       tracker.isPaused = _pausedAt != null;
 
       _publish();
       _startTicker();
-      await _beginTracking();
       _startTelemetry();
+      await _beginTracking();
     } catch (e) {
       debugPrint('LiveSession restore error: $e');
     }
@@ -431,7 +533,41 @@ class LiveSession {
 
   void _startTicker() {
     _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _publish());
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
+  }
+
+  void _onTick() {
+    _publish();
+    if (tracksDistance && _locationWarning != null && (_ticker?.tick ?? 0) % 5 == 0) {
+      _retryTracking();
+    }
+    if (tracksDistance && _pausedAt == null) _saveIfDue();
+    _refreshHeartRate();
+  }
+
+  /// Location was off or refused when it was last needed. Once the athlete has
+  /// put that right the GPS is picked up again without being asked. Only with
+  /// the app in front, as Android refuses to start it from the background.
+  Future<void> _retryTracking() async {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
+    if (_startingGps || !await LocationTracker.canTrack()) return;
+    if (isActive && !_startingGps) await _beginTracking();
+  }
+
+  Future<void> _refreshHeartRate() async {
+    final start = _startedAt;
+    if (start == null) return;
+    final now = clock();
+    final asked = _heartRateAskedAt;
+    if (asked != null && now.difference(asked) < _heartRateInterval) return;
+    _heartRateAskedAt = now;
+    final reading = await HealthService().heartRateSince(start);
+    if (_startedAt != start) return; // that workout is over
+    _averageHeartRate = reading?.average ?? _averageHeartRate;
+    _heartRate = reading != null && now.difference(reading.at) <= _heartRateFresh
+        ? reading.latest
+        : 0;
   }
 
   void _startTelemetry() {
@@ -444,20 +580,53 @@ class LiveSession {
     // Nothing to measure for a workout that goes nowhere, so the GPS stays off
     // and no location prompt or warning appears for yoga or a gym session.
     if (!tracksDistance) return;
+    _startingGps = true;
+    tracker.maxSpeed = ActivityKinds.maxSpeed(_activityType);
     try {
-      await tracker.start(onUpdate: () {
+      await tracker.start(
+        onUpdate: () {
+          _locationWarning = null;
+          _locationDenial = null;
+          _publish();
+          _saveIfDue();
+        },
+        onProblem: _onLocationProblem,
+      );
+      if (tracker.isTracking) {
+        _locationWarning = null;
+        _locationDenial = null;
         _publish();
-        _save();
-      });
-    } on LocationDeniedException catch (e) {
-      _locationWarning = e.message;
-      _publish();
+      }
     } catch (e) {
-      debugPrint('LiveSession GPS error: $e');
-      _locationWarning = 'Distance is unavailable — GPS could not start.';
-      _publish();
+      if (isActive) _onLocationProblem(e);
+    } finally {
+      _startingGps = false;
     }
   }
+
+  void _onLocationProblem(Object error) {
+    debugPrint('LiveSession GPS error: $error');
+    _locationDenial = LocationTracker.denialFor(error);
+    _locationWarning = _locationDenial == null
+        ? 'GPS stopped working. Distance is not being measured.'
+        : LocationDeniedException(_locationDenial!).message;
+    _publish();
+  }
+
+  /// What to tell the athlete about the GPS, or null while it is working.
+  String? get _gpsNote {
+    if (_locationWarning != null) return _locationWarning;
+    if (!tracksDistance || !tracker.isTracking || _pausedAt != null) return null;
+    if (tracker.isReducedAccuracy) {
+      return 'Turn on precise location in Settings to measure your distance.';
+    }
+    final last = tracker.lastGoodFixAt;
+    if (last == null) return 'Finding your GPS signal…';
+    return clock().difference(last) > weakSignalAfter
+        ? 'GPS signal is weak. Distance catches up when it returns.'
+        : null;
+  }
+
 
   void _broadcast() {
     final id = _sessionId;
@@ -493,8 +662,10 @@ class LiveSession {
       elapsed: elapsed,
       distanceKm: km,
       calories: _caloriesFor(elapsed),
-      heartRate: HealthService().healthNotifier.value.heartRate,
-      locationWarning: _locationWarning,
+      heartRate: _heartRate,
+      locationWarning: _gpsNote,
+      locationDenial: _locationDenial ??
+          (tracker.isReducedAccuracy ? LocationDenial.permissionDenied : null),
       goalType: _goalType,
       goalProgress: goalProgress,
     );
@@ -519,9 +690,42 @@ class LiveSession {
     }
   }
 
+  void _saveIfDue() {
+    final last = _lastSaveAt;
+    if (last != null && clock().difference(last) < saveInterval) return;
+    _save();
+  }
+
+  /// Adds the points traced since the last save to the ones on disk.
+  void _saveRoute() {
+    final route = tracker.route;
+    // A bad first reading that was thrown away can leave fewer than before.
+    if (route.length <= _routeSaved) return;
+    final fresh = route
+        .skip(_routeSaved)
+        .map((p) => '${p.latitude.toStringAsFixed(6)},${p.longitude.toStringAsFixed(6)}\n')
+        .join();
+    _routeSaved = route.length;
+    PhoneStore.append(_routeName, fresh);
+  }
+
+  static List<LatLng> _parseRoute(String? text) {
+    final points = <LatLng>[];
+    for (final line in (text ?? '').split('\n')) {
+      final parts = line.split(',');
+      if (parts.length != 2) continue;
+      final lat = double.tryParse(parts[0]), lng = double.tryParse(parts[1]);
+      if (lat == null || lng == null || lat.abs() > 90 || lng.abs() > 180) continue;
+      points.add(LatLng(lat, lng));
+    }
+    return points;
+  }
+
   Future<void> _save() async {
     final start = _startedAt;
     if (start == null) return;
+    _lastSaveAt = clock();
+    _saveRoute();
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(

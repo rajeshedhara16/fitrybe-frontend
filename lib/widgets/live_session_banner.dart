@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../screens/clique_live_activity_screen.dart';
+import '../models/activity_kinds.dart';
 import '../services/live_session.dart';
 import '../services/units.dart';
+import '../services/when_format.dart';
 
 /// The bar that says a workout is still running.
 ///
@@ -13,7 +15,7 @@ import '../services/units.dart';
 class LiveSessionBanner extends StatefulWidget {
   const LiveSessionBanner({super.key, this.onOpenSolo});
 
-  /// Switches to the recorder tab, which only the home shell can do.
+  /// Opens the solo recorder.
   final VoidCallback? onOpenSolo;
 
   @override
@@ -34,10 +36,7 @@ class _LiveSessionBannerState extends State<LiveSessionBanner> {
           return const SizedBox.shrink();
         }
 
-        final minutes = state.elapsed.inMinutes;
-        final seconds = state.elapsed.inSeconds % 60;
-        final clock =
-            '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+        final clock = WhenFormat.stopwatch(state.elapsedSeconds);
 
         return Material(
           color: Colors.transparent,
@@ -70,7 +69,9 @@ class _LiveSessionBannerState extends State<LiveSessionBanner> {
                           ? '${state.title} · goal reached · tap to finish'
                           : state.isPaused
                               ? '${state.title} · paused at $clock'
-                              : '${state.title} · $clock · ${Units.distanceKm(state.distanceKm, decimals: 2)}',
+                              : ActivityKinds.tracksDistance(state.activityType)
+                                  ? '${state.title} · $clock · ${Units.distanceKm(state.distanceKm, decimals: 2)}'
+                                  : '${state.title} · $clock',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.hankenGrotesk(
@@ -158,18 +159,22 @@ class _LiveSessionBannerState extends State<LiveSessionBanner> {
   void _open(LiveSessionState state) {
     HapticFeedback.lightImpact();
     if (state.mode == LiveMode.clique && state.sessionId != null) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => CliqueLiveActivityScreen(
-            sessionId: state.sessionId,
-            activityName: state.title,
-            activityType: state.activityType,
-          ),
-        ),
-      );
+      openLiveClique(context, state);
       return;
     }
     widget.onOpenSolo?.call();
   }
 }
+
+/// Opens the screen of the Clique being recorded.
+Future<void> openLiveClique(BuildContext context, LiveSessionState state) =>
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CliqueLiveActivityScreen(
+          sessionId: state.sessionId,
+          activityName: state.title,
+          activityType: state.activityType,
+        ),
+      ),
+    );

@@ -35,7 +35,6 @@ class CalorieEstimator {
     'walking': 0.53,
     'hiking': 0.75,
     'cycling': 0.28,
-    'swimming': 2.20,
     'rowing': 0.90,
     'kayaking': 0.85,
     'skiing': 0.90,
@@ -59,6 +58,8 @@ class CalorieEstimator {
     'rock climbing': 8.0,
     'golf': 4.8,
     'volleyball': 4.0,
+    'swimming': 6.0,
+    'open water swimming': 6.0,
     // The rest of the activities the app offers, so none of them falls back
     // to the catch-all figure.
     'lifting': 5.0,

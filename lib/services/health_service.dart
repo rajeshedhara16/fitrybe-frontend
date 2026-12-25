@@ -304,6 +304,39 @@ class HealthService {
     }
   }
 
+  /// Heart rate a watch recorded since [start]: the newest reading, when it
+  /// was taken, and the average. Null when there is none, or no access.
+  Future<({int latest, DateTime at, int average})?> heartRateSince(
+      DateTime start) async {
+    if (kIsWeb || !await _checkAuthorized()) return null;
+    try {
+      final points = await _health.getHealthDataFromTypes(
+        types: const [HealthDataType.HEART_RATE],
+        startTime: start,
+        endTime: DateTime.now(),
+      );
+      var sum = 0.0, count = 0, latest = 0;
+      DateTime? at;
+      for (final p in points) {
+        final value = p.value;
+        if (value is! NumericHealthValue) continue;
+        final bpm = value.numericValue.toDouble();
+        if (bpm < 25 || bpm > 250) continue;
+        sum += bpm;
+        count++;
+        if (at == null || p.dateTo.isAfter(at)) {
+          at = p.dateTo;
+          latest = bpm.round();
+        }
+      }
+      if (at == null) return null;
+      return (latest: latest, at: at, average: (sum / count).round());
+    } catch (e) {
+      debugPrint('HealthService: heart rate unavailable: $e');
+      return null;
+    }
+  }
+
   Future<void> _rememberAsked() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_askedKey, true);

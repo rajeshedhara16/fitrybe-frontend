@@ -49,6 +49,13 @@ class WhenFormat {
     return '${diff.inDays}d ago';
   }
 
+  /// A stopwatch reading: 45:07, or 1:05:24 past the hour.
+  static String stopwatch(int seconds) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    final rest = '${two(seconds % 3600 ~/ 60)}:${two(seconds % 60)}';
+    return seconds >= 3600 ? '${seconds ~/ 3600}:$rest' : rest;
+  }
+
   /// "45 min", "1 hr", "1 hr 30 min".
   static String duration(Duration value) {
     final hours = value.inHours;
