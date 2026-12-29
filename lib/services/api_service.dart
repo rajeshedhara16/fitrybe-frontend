@@ -1098,24 +1098,6 @@ class ApiService {
     return _ensureOk(res)['user'] as Map<String, dynamic>?;
   }
 
-  // ── 10. SUBSCRIPTION & ACHIEVEMENTS ────────────────────────────────────────
-
-  static Future<Map<String, dynamic>> getSubscriptionStatus() async {
-    final res = await _client.get('/subscription/status');
-    if (res.statusCode >= 300) return const {'isPro': false};
-    return _decodeMap(res);
-  }
-
-  static Future<Map<String, dynamic>> subscribe(String plan) async {
-    final res = await _client.post('/subscription/subscribe', body: {'plan': plan});
-    return _ensureOk(res);
-  }
-
-  static Future<Map<String, dynamic>> cancelSubscription() async {
-    final res = await _client.post('/subscription/cancel');
-    return _ensureOk(res);
-  }
-
   // ── CHALLENGES ─────────────────────────────────────────────────────────────
   //
   // ChallengeService is what screens use; these only carry the requests. All

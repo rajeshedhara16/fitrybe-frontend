@@ -6,11 +6,13 @@ import 'screens/user_details_screen.dart';
 import 'screens/splash_screen.dart';
 import 'services/api_client.dart';
 import 'services/app_navigator.dart';
+import 'services/pro_service.dart';
 import 'services/session_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await ApiClient().init();
+  ProService().start();
   runApp(const FitrybeApp());
 }
 

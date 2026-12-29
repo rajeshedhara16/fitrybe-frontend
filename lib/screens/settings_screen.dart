@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'subscription_screen.dart';
 import 'about_screen.dart';
 import 'connected_sources_screen.dart';
 import 'notification_settings_screen.dart';
@@ -11,9 +10,10 @@ import 'account_security_screen.dart';
 import 'delete_account_screen.dart';
 import 'edit_profile_screen.dart';
 import 'welcome_screen.dart';
-import '../services/feature_flags.dart';
+import '../services/pro_service.dart';
 import '../services/session_service.dart';
 import '../services/units.dart';
+import '../widgets/pro_lock.dart';
 import '../widgets/user_avatar.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -63,11 +63,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               const SizedBox(height: 24),
 
-              // Pro Membership Banner
-              if (FeatureFlags.paywall) ...[
-                _buildProBanner(),
-                const SizedBox(height: 24),
-              ],
+              ListenableBuilder(
+                listenable: ProService(),
+                builder: (context, _) => !ProService().isForSale
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(bottom: 24),
+                        child: _buildSettingsGroup([
+                          _buildSettingsTile(
+                            icon: Icons.bolt_rounded,
+                            title: 'Fitrybe Pro',
+                            subtitle: ProService().isPro
+                                ? 'Active'
+                                : 'Insights, full history and more',
+                            onTap: () => openPro(context),
+                            showDivider: false,
+                          ),
+                        ]),
+                      ),
+              ),
 
               // Section 1: Account
               _buildSectionHeader('ACCOUNT'),
@@ -285,90 +299,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildProBanner() {
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const SubscriptionScreen()),
-        );
-      },
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              _accent.withValues(alpha: 0.25),
-              const Color(0xFFFF9800).withValues(alpha: 0.15),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: _accent.withValues(alpha: 0.4)),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: _accent.withValues(alpha: 0.2),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(Icons.stars_rounded, color: _accent, size: 24),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        'FiTrybe PRO',
-                        style: GoogleFonts.anybody(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: _accent,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          'PREMIUM',
-                          style: GoogleFonts.hankenGrotesk(
-                            color: Colors.white,
-                            fontSize: 9,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Unlock advanced analytics, custom routes & pro badges.',
-                    style: GoogleFonts.hankenGrotesk(
-                      color: Colors.white70,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Icon(Icons.chevron_right_rounded, color: _accent, size: 20),
-          ],
-        ),
       ),
     );
   }

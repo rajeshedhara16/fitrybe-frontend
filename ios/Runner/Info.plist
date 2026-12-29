@@ -74,6 +74,8 @@
 	<string>Fitrybe only reads from Apple Health and never asks to write to it. If saving workouts there is ever added, it will only save workouts you record in Fitrybe, and only once you allow it.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Fitrybe needs access to your photo library so you can add photos to your posts.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Fitrybe saves the images you make of your workouts to your photos.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Fitrybe needs camera access so you can take photos for your posts.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

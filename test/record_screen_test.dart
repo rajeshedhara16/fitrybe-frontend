@@ -21,6 +21,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_gps.dart';
 
+/// A picture of one see-through dot, standing in for the street map.
+final _mapTile = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
+
 void main() {
   late FakeGps gps;
   late DateTime now;
@@ -97,6 +101,9 @@ void main() {
         await t.pump(const Duration(seconds: 1));
       }, () => MockClient((r) async {
         if (!online) throw http.ClientException('no signal');
+        if (r.url.host.endsWith('cartocdn.com')) {
+          return http.Response.bytes(_mapTile, 200);
+        }
         final path = r.url.path;
         if (r.method == 'POST' && path.endsWith('/activities')) {
           final body = jsonDecode(r.body) as Map<String, dynamic>;
@@ -170,7 +177,7 @@ void main() {
     expect(sent.single['type'], 'Yoga');
     expect(sent.single['duration'], greaterThanOrEqualTo(1200));
     expect(find.text('Yoga complete'), findsOneWidget);
-    expect(t.widget<ElevatedButton>(find.ancestor(of: find.text('Share as post'), matching: find.bySubtype<ElevatedButton>())).enabled, isTrue);
+    expect(t.widget<ElevatedButton>(find.ancestor(of: find.text('Share'), matching: find.bySubtype<ElevatedButton>())).enabled, isTrue);
   });
 
   screen('the map is the same workout, in the same units', const RecordScreen(), (t) async {

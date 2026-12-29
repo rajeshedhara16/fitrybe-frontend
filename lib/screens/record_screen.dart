@@ -17,8 +17,8 @@ import '../widgets/activity_log_sheet.dart';
 import '../widgets/activity_picker_sheet.dart';
 import '../widgets/gps_notice.dart';
 import '../widgets/live_session_banner.dart';
-import 'create_post_screen.dart';
 import 'record_map_screen.dart';
+import 'share_workout_screen.dart';
 
 /// Records a workout on your own.
 ///
@@ -93,12 +93,17 @@ class _RecordScreenState extends State<RecordScreen> {
   }
 
   Future<void> _shareFinished() async {
-    final saved = _recorder.finished?.saved;
-    if (saved == null) return;
+    final finished = _recorder.finished;
+    if (finished == null) return;
     HapticFeedback.mediumImpact();
     final posted = await Navigator.push<bool>(
       context,
-      MaterialPageRoute(builder: (_) => CreatePostScreen(activity: saved)),
+      MaterialPageRoute(
+        builder: (_) => ShareWorkoutScreen(
+          workout: WorkoutOutbox.payloadFor(finished.summary, finished.id),
+          pendingId: finished.id,
+        ),
+      ),
     );
     if (posted == true) _recorder.dismissFinished();
   }
@@ -558,7 +563,7 @@ class _RecordScreenState extends State<RecordScreen> {
     );
   }
 
-  /// The just-finished workout, with the option to share it as a post.
+  /// The just-finished workout, with the option to share it.
   Widget _buildFinishedSummary(FinishedWorkout finished) {
     final summary = finished.summary;
     final outbox = WorkoutOutbox();
@@ -661,12 +666,10 @@ class _RecordScreenState extends State<RecordScreen> {
               Expanded(
                 flex: 2,
                 child: ElevatedButton.icon(
-                  // A post is tagged with the id the server gives the workout,
-                  // so sharing waits for it to be uploaded.
-                  onPressed: isSaved ? _shareFinished : null,
+                  onPressed: _shareFinished,
                   icon: const Icon(Icons.ios_share_rounded, size: 18),
                   label: Text(
-                    isSending ? 'Saving…' : 'Share as post',
+                    'Share',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.hankenGrotesk(
@@ -676,8 +679,6 @@ class _RecordScreenState extends State<RecordScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: _accent,
                     foregroundColor: Colors.white,
-                    disabledBackgroundColor: _accent.withValues(alpha: 0.3),
-                    disabledForegroundColor: Colors.white54,
                     elevation: 0,
                     shape: const StadiumBorder(),
                     padding: const EdgeInsets.symmetric(vertical: 13),

@@ -13,7 +13,7 @@ import '../services/live_session.dart';
 import '../widgets/gps_notice.dart';
 import '../widgets/state_views.dart';
 import '../widgets/user_avatar.dart';
-import 'create_post_screen.dart';
+import 'share_workout_screen.dart';
 
 class CliqueLiveActivityScreen extends StatefulWidget {
   static const routeName = '/CliqueLiveActivityScreen';
@@ -129,8 +129,8 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
     }
   }
 
-  /// They have already shared this one, so the button says so rather than
-  /// inviting a second post about the same workout.
+  /// They have already posted this one, so sharing it offers an image and not
+  /// a second post about the same workout.
   bool _hasShared = false;
 
   /// The workout lives in [LiveSession], not in this screen. That is what lets
@@ -751,49 +751,30 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
           SizedBox(
             width: double.infinity,
             height: 52,
-            child: _hasShared
-                ? OutlinedButton.icon(
-                    onPressed: null,
-                    icon: const Icon(Icons.check_rounded, size: 18, color: Colors.white38),
-                    label: Text(
-                      'SHARED TO FEED',
-                      style: GoogleFonts.hankenGrotesk(
-                        color: Colors.white38,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
-                      shape: const StadiumBorder(),
-                    ),
-                  )
-                : OutlinedButton.icon(
-                    onPressed: _shareFinished,
-                    icon: Icon(Icons.ios_share_rounded, size: 18, color: _accent),
-                    label: Text(
-                      'SHARE THIS ACTIVITY',
-                      style: GoogleFonts.hankenGrotesk(
-                        color: _accent,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: _accent.withValues(alpha: 0.6)),
-                      shape: const StadiumBorder(),
-                    ),
-                  ),
+            child: OutlinedButton.icon(
+              onPressed: _shareFinished,
+              icon: Icon(Icons.ios_share_rounded, size: 18, color: _accent),
+              label: Text(
+                'SHARE THIS ACTIVITY',
+                style: GoogleFonts.hankenGrotesk(
+                  color: _accent,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.5,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: _accent.withValues(alpha: 0.6)),
+                shape: const StadiumBorder(),
+              ),
+            ),
           ),
         ],
       ],
     );
   }
 
-  /// Opens the composer with this workout attached, so the post carries its
-  /// real distance and pace rather than a sentence about them.
+  /// Opens this workout as an image to share anywhere, or to post on Fitrybe.
   Future<void> _shareFinished() async {
     final activity = _savedActivity;
     if (activity == null) return;
@@ -801,7 +782,10 @@ class _CliqueLiveActivityScreenState extends State<CliqueLiveActivityScreen>
 
     final posted = await Navigator.push<bool>(
       context,
-      MaterialPageRoute(builder: (_) => CreatePostScreen(activity: activity)),
+      MaterialPageRoute(
+        builder: (_) =>
+            ShareWorkoutScreen(workout: activity, isPosted: _hasShared),
+      ),
     );
     if (!mounted) return;
     if (posted == true) setState(() => _hasShared = true);

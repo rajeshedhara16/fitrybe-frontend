@@ -4,7 +4,9 @@ import 'package:google_fonts/google_fonts.dart';
 
 import 'welcome_screen.dart';
 import '../services/api_service.dart';
+import '../services/pro_service.dart';
 import '../services/session_service.dart';
+import '../widgets/pro_lock.dart';
 
 /// Permanently deletes the account.
 ///
@@ -158,6 +160,12 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
                 'Your Trybe and Clique memberships',
                 'Your followers and everyone you follow',
               ].map(_bullet),
+              ListenableBuilder(
+                listenable: ProService(),
+                builder: (context, _) => ProService().status?.willRenew == true
+                    ? _buildProNotice()
+                    : const SizedBox.shrink(),
+              ),
               const SizedBox(height: 24),
               Text(
                 _hasPassword
@@ -250,6 +258,41 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
       ),
     );
   }
+
+  /// Only the store can stop its own charges, and it does not know the account
+  /// is gone.
+  Widget _buildProNotice() => Padding(
+        padding: const EdgeInsets.only(top: 15),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'This does not cancel Fitrybe Pro. Cancel it first, or you will '
+              'keep being charged.',
+              style: GoogleFonts.hankenGrotesk(
+                color: Colors.white,
+                fontSize: 13.5,
+                height: 1.4,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            TextButton(
+              onPressed: _isDeleting ? null : () => openPro(context),
+              style: TextButton.styleFrom(
+                foregroundColor: proAccent,
+                padding: EdgeInsets.zero,
+              ),
+              child: Text(
+                'Manage subscription',
+                style: GoogleFonts.hankenGrotesk(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
 
   static Widget _bullet(String text) {
     return Padding(

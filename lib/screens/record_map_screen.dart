@@ -8,7 +8,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../models/trybe_activity_options.dart';
-import '../services/feature_flags.dart';
 import '../services/live_session.dart';
 import '../services/location_tracker.dart';
 import '../services/solo_recorder.dart';
@@ -17,7 +16,6 @@ import '../services/when_format.dart';
 import '../widgets/gps_notice.dart';
 import '../widgets/workout_map.dart';
 import 'record_screen.dart';
-import 'subscription_screen.dart';
 
 /// The recorder with a map behind it.
 ///
@@ -45,8 +43,6 @@ class _RecordMapScreenState extends State<RecordMapScreen>
   final MapController _mapController = MapController();
   final GlobalKey _sheetKey = GlobalKey();
 
-  // The map is free while there is no Pro to buy.
-  bool _isSubscribed = !FeatureFlags.paywall;
   bool _isSheetMinimized = false;
 
   /// Whether the map keeps the athlete in view. Dragging it away stops that
@@ -221,145 +217,6 @@ class _RecordMapScreenState extends State<RecordMapScreen>
           border: Border.all(color: Colors.white, width: 2.5),
         ),
       ),
-    );
-  }
-
-  // ── Build Locked Map Placeholder (For Non-Subscribed Users) ────────────────
-  Widget _buildNonSubscribedMapPlaceholder() {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        // Real Dark Street Map Tile Layer (Non-functional/Non-interactive)
-        FlutterMap(
-          options: MapOptions(
-            initialCenter: _here ?? _nowhere,
-            initialZoom: 15.0,
-            interactionOptions:
-                const InteractionOptions(flags: InteractiveFlag.none),
-          ),
-          children: [
-            ...MapTiles.layers(context),
-          ],
-        ),
-
-        // Translucent Glassmorphic Lock Upgrade Card
-        Align(
-          alignment: const Alignment(0.0, -0.32),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(28),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 36, sigmaY: 36),
-                child: Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF2A2A2E).withValues(alpha: 0.55),
-                    borderRadius: BorderRadius.circular(28),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.18),
-                      width: 1.2,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.5),
-                        blurRadius: 35,
-                        spreadRadius: 5,
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 54,
-                        height: 54,
-                        decoration: BoxDecoration(
-                          color: _accent.withValues(alpha: 0.18),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: _accent.withValues(alpha: 0.5),
-                          ),
-                        ),
-                        child: Icon(
-                          Icons.lock_rounded,
-                          color: _accent,
-                          size: 26,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        'TRYBE PREMIUM',
-                        style: GoogleFonts.hankenGrotesk(
-                          color: _accent,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 1.2,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Unlock GPS Route Mapping',
-                        style: GoogleFonts.hankenGrotesk(
-                          color: Colors.white,
-                          fontSize: 19,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Interactive map trace, elevation profiles and live GPS route tracking are available exclusively for Subscribed members.',
-                        style: GoogleFonts.hankenGrotesk(
-                          color: Colors.white60,
-                          fontSize: 12.5,
-                          height: 1.4,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 20),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 48,
-                        child: ElevatedButton(
-                          onPressed: () async {
-                            HapticFeedback.heavyImpact();
-                            final result = await Navigator.push<bool>(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const SubscriptionScreen(),
-                              ),
-                            );
-                            if (result == true && mounted) {
-                              setState(() {
-                                _isSubscribed = true;
-                              });
-                            }
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: _accent,
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            shape: const StadiumBorder(),
-                          ),
-                          child: Text(
-                            'UNLOCK MAPS WITH PREMIUM',
-                            style: GoogleFonts.hankenGrotesk(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
     );
   }
 
@@ -796,10 +653,8 @@ class _RecordMapScreenState extends State<RecordMapScreen>
       body: Stack(
         children: [
           Positioned.fill(
-            child: _isSubscribed
-                ? ListenableBuilder(
-                    listenable: _changes, builder: (_, _) => _buildMap())
-                : _buildNonSubscribedMapPlaceholder(),
+            child: ListenableBuilder(
+                listenable: _changes, builder: (_, _) => _buildMap()),
           ),
           Positioned(
             top: MediaQuery.paddingOf(context).top + 10,

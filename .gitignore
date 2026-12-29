@@ -43,3 +43,6 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Settings for trying Fitrybe Pro on a phone
+/pro_test.json

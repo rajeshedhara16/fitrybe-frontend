@@ -1,11 +1,19 @@
-import 'dart:ui';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import '../services/api_service.dart';
 
+import '../services/pro_service.dart';
+import '../services/pro_store.dart';
+import '../services/when_format.dart';
+import 'about_screen.dart';
+
+/// Fitrybe Pro: what it adds and what it costs, or, for someone who has it, how
+/// it stands.
+///
+/// Every price comes from the App Store or Google Play in the person's own
+/// currency. None is written here.
 class SubscriptionScreen extends StatefulWidget {
-  static const routeName = '/SubscriptionScreen';
   const SubscriptionScreen({super.key});
 
   @override
@@ -13,562 +21,422 @@ class SubscriptionScreen extends StatefulWidget {
 }
 
 class _SubscriptionScreenState extends State<SubscriptionScreen> {
-  final Color _accent = const Color(0xFFFF5722);
-  final Color _bg = Colors.black;
+  static const Color _accent = Color(0xFFFF5722);
 
-  int _selectedPlanIndex = 0; // 0: Yearly (Best Value), 1: Monthly
-  bool _isSubscribing = false;
-  bool _isPro = false;
+  final ProService _pro = ProService();
+
+  List<ProPlan>? _plans;
+  ProPlan? _chosen;
+  bool _didFail = false;
+
+  /// Which button is at work, if any.
+  String? _busy;
+
+  static bool get _isApple => defaultTargetPlatform == TargetPlatform.iOS;
+  static String get _storeName => _isApple ? 'App Store' : 'Google Play';
 
   @override
   void initState() {
     super.initState();
-    _loadStatus();
+    _pro.addListener(_onPro);
+    _pro.refresh();
+    _loadPlans();
   }
 
-  Future<void> _loadStatus() async {
-    final status = await ApiService.getSubscriptionStatus();
-    if (!mounted) return;
-    setState(() => _isPro = status['isPro'] == true);
+  @override
+  void dispose() {
+    _pro.removeListener(_onPro);
+    super.dispose();
   }
 
-  Future<void> _onSubscribePressed() async {
-    if (_isSubscribing) return;
-    HapticFeedback.heavyImpact();
-    final plan = _selectedPlanIndex == 0 ? 'ANNUAL' : 'MONTHLY';
-    setState(() => _isSubscribing = true);
+  void _onPro() {
+    if (mounted) setState(() {});
+  }
 
+  Future<void> _loadPlans() async {
+    if (_didFail) setState(() => _didFail = false);
     try {
-      await ApiService.subscribe(plan);
-    } catch (e) {
+      final plans = await _pro.plans();
       if (!mounted) return;
-      setState(() => _isSubscribing = false);
-      // Never claim the upgrade worked when the server rejected it.
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: const Color(0xFF1F1F22),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          content: Text(
-            e is ApiException
-                ? e.message
-                : 'Could not start your subscription. Check your connection.',
-            style: GoogleFonts.hankenGrotesk(color: Colors.white70),
-          ),
-        ),
-      );
-      return;
+      setState(() {
+        _plans = plans;
+        _chosen = plans.first;
+      });
+    } catch (e) {
+      debugPrint('Pro plans could not be loaded: $e');
+      if (mounted) setState(() => _didFail = true);
     }
+  }
 
+  Future<void> _run(String button, Future<void> Function() action) async {
+    if (_busy != null) return;
+    HapticFeedback.mediumImpact();
+    setState(() => _busy = button);
+    try {
+      await action();
+    } on ProException catch (e) {
+      final message = _wordsFor(e.problem);
+      if (message != null) _say(message);
+    } catch (e) {
+      debugPrint('Pro: $e');
+      _say(_wordsFor(ProProblem.other)!);
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _buy() => _run('buy', () async {
+        if (await _pro.buy(_chosen!)) {
+          _finish('Welcome to Fitrybe Pro');
+        } else {
+          _say('Your purchase went through, but Pro is not on yet. '
+              'Tap Restore in a minute.');
+        }
+      });
+
+  Future<void> _restore() => _run('restore', () async {
+        if (await _pro.restore()) {
+          _finish('Fitrybe Pro is back on');
+        } else {
+          _say('No subscription found on this $_storeName account.');
+        }
+      });
+
+  Future<void> _manage() async {
+    HapticFeedback.lightImpact();
+    await AboutScreen.openLink(
+      context,
+      _pro.status?.manageUrl ??
+          (_isApple
+              ? 'https://apps.apple.com/account/subscriptions'
+              : 'https://play.google.com/store/account/subscriptions'),
+    );
+  }
+
+  String? _wordsFor(ProProblem problem) => switch (problem) {
+        ProProblem.cancelled => null,
+        ProProblem.pending =>
+          'Waiting for approval. Pro turns on by itself once it is approved.',
+        ProProblem.notAllowed => 'Purchases are turned off on this phone.',
+        ProProblem.offline =>
+          "Can't reach the $_storeName. Check your connection and try again.",
+        ProProblem.elsewhere =>
+          'This $_storeName account already pays for Pro on another Fitrybe '
+              'account. Log in to that one to use it.',
+        ProProblem.other => 'Something went wrong. You can try again.',
+      };
+
+  void _finish(String message) {
+    _say(message);
+    if (mounted) Navigator.pop(context);
+  }
+
+  void _say(String message) {
     if (!mounted) return;
-    setState(() {
-      _isSubscribing = false;
-      _isPro = true;
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        backgroundColor: const Color(0xFF1F1F22),
+        content: Text(
+          message,
+          style: GoogleFonts.hankenGrotesk(color: Colors.white),
+        ),
+      ));
+  }
+
+  // ── Build ────────────────────────────────────────────────────────────────
+
+  static TextStyle _text(double size, Color color,
+          [FontWeight weight = FontWeight.w500]) =>
+      GoogleFonts.hankenGrotesk(
+          fontSize: size, color: color, fontWeight: weight, height: 1.35);
+
+  @override
+  Widget build(BuildContext context) {
+    final status = _pro.status;
+    final isPro = _pro.isPro;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.close_rounded, color: Colors.white),
+          tooltip: 'Close',
+          onPressed: () => Navigator.pop(context),
+        ),
+        actions: [
+          if (!isPro)
+            TextButton(
+              onPressed: _busy == null ? _restore : null,
+              child: _busy == 'restore'
+                  ? _spinner(Colors.white54)
+                  : Text('Restore',
+                      style: _text(14, Colors.white70, FontWeight.w600)),
+            ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: Column(
           children: [
-            const Icon(Icons.stars_rounded, color: Colors.amberAccent, size: 20),
-            const SizedBox(width: 10),
             Expanded(
-              child: Text(
-                '🎉 Welcome to Trybe Pro! All Premium features unlocked.',
-                style: GoogleFonts.hankenGrotesk(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13.5,
-                ),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+                children: [
+                  Text('Fitrybe Pro',
+                      style: _text(32, Colors.white, FontWeight.w800)),
+                  const SizedBox(height: 4),
+                  Text(
+                    isPro ? _standing(status!) : 'Get more from every workout.',
+                    style: _text(15, Colors.white60),
+                  ),
+                  const SizedBox(height: 22),
+                  _feature(
+                    Icons.insights_rounded,
+                    'Insights',
+                    'Trends in your training, sleep and heart rate',
+                  ),
+                  _feature(
+                    Icons.calendar_month_rounded,
+                    'Full history',
+                    'Two years back, not just ${ProService.freeMonths} months',
+                  ),
+                  _feature(
+                    Icons.ios_share_rounded,
+                    'More share designs',
+                    'Two extra looks for your images',
+                  ),
+                  if (!isPro) _buildPlans(),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+              child: isPro ? _buildManage() : _buildBuy(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// "Renews on 5 Jan 2027."
+  String _standing(ProStatus status) {
+    if (status.hasPaymentProblem) {
+      return 'Your last payment failed. Update how you pay to keep Pro.';
+    }
+    final ends = status.endsAt;
+    if (ends == null) return 'Active';
+    final on = '${ends.day} ${WhenFormat.month(ends)} ${ends.year}';
+    if (!status.willRenew) return 'Yours until $on. It will not renew.';
+    return status.isTrial ? 'Free until $on, then it renews.' : 'Renews on $on.';
+  }
+
+  Widget _feature(IconData icon, String title, String detail) => Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: _accent, size: 24),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: _text(16, Colors.white, FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Text(detail, style: _text(13.5, Colors.white60)),
+                ],
               ),
             ),
           ],
         ),
-        backgroundColor: _accent,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
-        duration: const Duration(seconds: 3),
-      ),
+      );
+
+  Widget _buildPlans() {
+    final plans = _plans;
+    if (_didFail) {
+      return Column(
+        children: [
+          Text("Couldn't load the plans.", style: _text(14, Colors.white60)),
+          TextButton(
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              _loadPlans();
+            },
+            child: Text('Try again', style: _text(14, _accent, FontWeight.w700)),
+          ),
+        ],
+      );
+    }
+    if (plans == null) {
+      return SizedBox(
+        height: 148,
+        child: Center(child: _spinner(Colors.white38)),
+      );
+    }
+    final yearly = plans.where((p) => p.isYearly).firstOrNull;
+    final monthly = plans.where((p) => !p.isYearly).firstOrNull;
+    final saving = yearly == null || monthly == null
+        ? null
+        : ProPlan.saving(yearly, monthly);
+    return Column(
+      children: [
+        for (final p in plans)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: _plan(p, p.isYearly ? saving : null),
+          ),
+      ],
     );
-    Navigator.pop(context, true); // return true indicating subscription success
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _bg,
-      body: SafeArea(
-        child: Stack(
-          children: [
-            // Subtle White Ambient Gradient & Background Blur
-            Positioned.fill(
-              child: Stack(
-                children: [
-                  Container(
-                    decoration: const BoxDecoration(
-                      color: Colors.black,
-                      gradient: RadialGradient(
-                        center: Alignment(0.0, -0.6),
-                        radius: 1.2,
-                        colors: [
-                          Color(0x1CFFFFFF), // Subtle white ambient glow
-                          Color(0x08FFFFFF),
-                          Colors.black,
-                        ],
-                        stops: [0.0, 0.45, 1.0],
-                      ),
-                    ),
-                  ),
-                  Positioned.fill(
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 60, sigmaY: 60),
-                      child: Container(
-                        color: Colors.black.withValues(alpha: 0.1),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+  Widget _plan(ProPlan plan, int? saving) {
+    final isChosen = identical(plan, _chosen);
+    final notes = [
+      if (plan.trial != null) '${plan.trial} free',
+      if (saving != null) 'Save $saving%',
+    ];
+    return Semantics(
+      button: true,
+      selected: isChosen,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _busy != null
+            ? null
+            : () {
+                HapticFeedback.selectionClick();
+                setState(() => _chosen = plan);
+              },
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 66),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: isChosen ? _accent : Colors.white24,
+              width: isChosen ? 2 : 1,
             ),
-
-            // Main Scrollable Content
-            Column(
+          ),
+          // The price takes what it needs, up to a little over half.
+          child: LayoutBuilder(
+            builder: (context, box) => Row(
               children: [
-                // Top Header Row
-                Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      GestureDetector(
-                        onTap: () => Navigator.pop(context, false),
-                        child: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF1E1E22),
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.08)),
-                          ),
-                          child: const Icon(Icons.close_rounded,
-                              color: Colors.white, size: 20),
-                        ),
-                      ),
-                      GestureDetector(
-                        onTap: () {
-                          HapticFeedback.lightImpact();
-                          Navigator.pop(context, false);
-                        },
-                        child: Text(
-                          'No thanks',
-                          style: GoogleFonts.hankenGrotesk(
-                            color: Colors.white54,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
+                      Text(plan.isYearly ? 'Yearly' : 'Monthly',
+                          style: _text(16, Colors.white, FontWeight.w700)),
+                      if (notes.isNotEmpty)
+                        Text(notes.join(' · '),
+                            style: _text(13, _accent, FontWeight.w600)),
                     ],
                   ),
                 ),
-
-                Expanded(
-                  child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const SizedBox(height: 8),
-
-                        // Hero Pill Tag
-                        Center(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 6),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [
-                                  _accent,
-                                  const Color(0xFFFF8A65),
-                                ],
-                              ),
-                              borderRadius: BorderRadius.circular(20),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: _accent.withValues(alpha: 0.4),
-                                  blurRadius: 12,
-                                  spreadRadius: 1,
-                                ),
-                              ],
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.bolt_rounded,
-                                    color: Colors.white, size: 16),
-                                const SizedBox(width: 4),
-                                Text(
-                                  'TRYBE PRO PREMIUM',
-                                  style: GoogleFonts.hankenGrotesk(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w900,
-                                    letterSpacing: 1.2,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-
-                        const SizedBox(height: 16),
-
-                        // Headline
-                        Center(
-                          child: Text(
-                            'Elevate Every Activity',
-                            textAlign: TextAlign.center,
-                            style: GoogleFonts.hankenGrotesk(
-                              color: Colors.white,
-                              fontSize: 28,
-                              fontWeight: FontWeight.w800,
-                              height: 1.2,
-                            ),
-                          ),
-                        ),
-
-                        const SizedBox(height: 8),
-
-                        Center(
-                          child: Text(
-                            'Get real-time GPS route mapping, live clique synergy, and pro analytics built for athletes.',
-                            textAlign: TextAlign.center,
-                            style: GoogleFonts.hankenGrotesk(
-                              color: Colors.white60,
-                              fontSize: 13.5,
-                              height: 1.4,
-                            ),
-                          ),
-                        ),
-
-                        const SizedBox(height: 28),
-
-                        // Feature Checklist
-                        _buildFeatureRow(
-                          Icons.map_rounded,
-                          'Live GPS Route Mapping',
-                          'Interactive dark vector map polyline & live location tracing',
-                        ),
-                        const SizedBox(height: 14),
-                        _buildFeatureRow(
-                          Icons.insights_rounded,
-                          'Pro Performance Analytics',
-                          'Heart rate zones, elevation profiles, and pace breakdowns',
-                        ),
-                        const SizedBox(height: 14),
-                        _buildFeatureRow(
-                          Icons.groups_rounded,
-                          'Unlimited Cliques & Live Squads',
-                          'Host unlimited real-time squad activities and leaderboard battles',
-                        ),
-                        const SizedBox(height: 14),
-                        _buildFeatureRow(
-                          Icons.spatial_audio_off_rounded,
-                          'Live Audio Cue Milestones',
-                          'Audio pace alerts and live squad motivation cheers',
-                        ),
-
-                        const SizedBox(height: 32),
-
-                        // Pricing Plans Title
-                        Text(
-                          'CHOOSE YOUR PLAN',
-                          style: GoogleFonts.hankenGrotesk(
-                            color: Colors.white38,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 1.2,
-                          ),
-                        ),
-
-                        const SizedBox(height: 12),
-
-                        // Plan Card 1: Yearly (Recommended)
-                        GestureDetector(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() => _selectedPlanIndex = 0);
-                          },
-                          child: _buildPlanCard(
-                            index: 0,
-                            title: 'ANNUAL PLAN',
-                            price: '\$49.99',
-                            period: '/ year',
-                            subText: '\$4.16/month · Billed annually',
-                            badgeText: 'SAVE 40% · 7-DAY FREE TRIAL',
-                            isPopular: true,
-                          ),
-                        ),
-
-                        const SizedBox(height: 12),
-
-                        // Plan Card 2: Monthly
-                        GestureDetector(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() => _selectedPlanIndex = 1);
-                          },
-                          child: _buildPlanCard(
-                            index: 1,
-                            title: 'MONTHLY PLAN',
-                            price: '\$8.99',
-                            period: '/ month',
-                            subText: 'Billed monthly · Cancel anytime',
-                            badgeText: null,
-                            isPopular: false,
-                          ),
-                        ),
-
-                        const SizedBox(height: 24),
-                      ],
-                    ),
-                  ),
-                ),
-
-                // Bottom Fixed CTA Button Area
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
+                const SizedBox(width: 12),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: box.maxWidth * 0.55),
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      SizedBox(
-                        width: double.infinity,
-                        height: 56,
-                        child: ElevatedButton(
-                          onPressed:
-                              (_isSubscribing || _isPro) ? null : _onSubscribePressed,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: _accent,
-                            foregroundColor: Colors.white,
-                            disabledBackgroundColor:
-                                _accent.withValues(alpha: 0.4),
-                            disabledForegroundColor: Colors.white70,
-                            elevation: 8,
-                            shadowColor: _accent.withValues(alpha: 0.5),
-                            shape: const StadiumBorder(),
-                          ),
-                          child: _isSubscribing
-                              ? const SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.4,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : Text(
-                                  _isPro
-                                      ? "YOU'RE ON TRYBE PRO"
-                                      : _selectedPlanIndex == 0
-                                          ? 'START 7-DAY FREE TRIAL'
-                                          : 'SUBSCRIBE NOW',
-                                  style: GoogleFonts.hankenGrotesk(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.6,
-                                  ),
-                                ),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '${plan.price} / ${plan.isYearly ? 'year' : 'month'}',
+                          maxLines: 1,
+                          style: _text(16, Colors.white, FontWeight.w700),
                         ),
                       ),
-                      const SizedBox(height: 10),
-                      Text(
-                        _selectedPlanIndex == 0
-                            ? '7 days free, then \$49.99/year. Cancel anytime in App Store settings.'
-                            : 'Billed monthly at \$8.99. Cancel anytime in App Store settings.',
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.hankenGrotesk(
-                          color: Colors.white38,
-                          fontSize: 11,
-                        ),
-                      ),
+                      if (plan.perMonth != null)
+                        Text('${plan.perMonth} a month',
+                            textAlign: TextAlign.end,
+                            style: _text(12.5, Colors.white54)),
                     ],
                   ),
                 ),
               ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildFeatureRow(IconData icon, String title, String subtitle) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildBuy() {
+    final plan = _chosen;
+    final trial = plan?.trial;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: _accent.withValues(alpha: 0.16),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(icon, color: _accent, size: 20),
+        _bigButton(
+          trial == null ? 'Subscribe' : 'Start $trial free',
+          onPressed: plan == null || _busy != null ? null : _buy,
+          isBusy: _busy == 'buy',
         ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: GoogleFonts.hankenGrotesk(
-                  color: Colors.white,
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                style: GoogleFonts.hankenGrotesk(
-                  color: Colors.white54,
-                  fontSize: 12,
-                  height: 1.3,
-                ),
-              ),
-            ],
+        const SizedBox(height: 8),
+        if (plan != null)
+          Text(
+            '${trial == null ? '' : '$trial free, then '}${plan.price} a '
+            '${plan.isYearly ? 'year' : 'month'}. Renews until you cancel in '
+            '${_isApple ? 'the App Store' : 'Google Play'}.',
+            textAlign: TextAlign.center,
+            style: _text(12, Colors.white54),
           ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _link('Terms', AboutScreen.termsUrl),
+            _link('Privacy', AboutScreen.privacyPolicyUrl),
+          ],
         ),
       ],
     );
   }
 
-  Widget _buildPlanCard({
-    required int index,
-    required String title,
-    required String price,
-    required String period,
-    required String subText,
-    required String? badgeText,
-    required bool isPopular,
-  }) {
-    final bool isSelected = _selectedPlanIndex == index;
+  Widget _buildManage() => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: _bigButton('Manage subscription', onPressed: _manage),
+      );
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: isSelected
-            ? const Color(0xFF25252B)
-            : const Color(0xFF18181C),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: isSelected ? _accent : Colors.white.withValues(alpha: 0.08),
-          width: isSelected ? 2.0 : 1.0,
-        ),
-        boxShadow: isSelected
-            ? [
-                BoxShadow(
-                  color: _accent.withValues(alpha: 0.25),
-                  blurRadius: 16,
-                  spreadRadius: 0,
-                ),
-              ]
-            : [],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 20,
-                    height: 20,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: isSelected ? _accent : Colors.white38,
-                        width: isSelected ? 6.0 : 1.5,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    title,
-                    style: GoogleFonts.hankenGrotesk(
-                      color: isSelected ? Colors.white : Colors.white70,
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.0,
-                    ),
-                  ),
-                ],
-              ),
-              if (badgeText != null)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: _accent.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(8),
-                    border:
-                        Border.all(color: _accent.withValues(alpha: 0.4)),
-                  ),
+  Widget _link(String label, String url) => TextButton(
+        onPressed: () => AboutScreen.openLink(context, url),
+        style: TextButton.styleFrom(minimumSize: const Size(56, 40)),
+        child: Text(label, style: _text(12, Colors.white54, FontWeight.w600)),
+      );
+
+  Widget _bigButton(String label,
+          {VoidCallback? onPressed, bool isBusy = false}) =>
+      SizedBox(
+        width: double.infinity,
+        height: 54,
+        child: TextButton(
+          onPressed: onPressed,
+          style: TextButton.styleFrom(
+            backgroundColor: _accent,
+            disabledBackgroundColor: _accent.withValues(alpha: 0.3),
+            foregroundColor: Colors.white,
+            disabledForegroundColor: Colors.white54,
+            shape: const StadiumBorder(),
+          ),
+          child: isBusy
+              ? _spinner(Colors.white)
+              : FittedBox(
+                  fit: BoxFit.scaleDown,
                   child: Text(
-                    badgeText,
+                    label,
                     style: GoogleFonts.hankenGrotesk(
-                      color: _accent,
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.5,
-                    ),
+                        fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                 ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Text(
-                price,
-                style: GoogleFonts.anybody(
-                  color: Colors.white,
-                  fontSize: 28,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(width: 4),
-              Text(
-                period,
-                style: GoogleFonts.hankenGrotesk(
-                  color: Colors.white54,
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            subText,
-            style: GoogleFonts.hankenGrotesk(
-              color: Colors.white38,
-              fontSize: 11.5,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+        ),
+      );
+
+  static Widget _spinner(Color color) => SizedBox.square(
+        dimension: 18,
+        child: CircularProgressIndicator(strokeWidth: 2, color: color),
+      );
 }

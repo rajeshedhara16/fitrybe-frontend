@@ -31,9 +31,9 @@ class AboutScreen extends StatelessWidget {
 
   /// Opens an email to the team. Shared with Help & Support in settings.
   static Future<void> contactSupport(BuildContext context) =>
-      _open(context, 'mailto:$supportEmail');
+      openLink(context, 'mailto:$supportEmail');
 
-  static Future<void> _open(BuildContext context, String url) async {
+  static Future<void> openLink(BuildContext context, String url) async {
     final messenger = ScaffoldMessenger.of(context);
     final uri = Uri.parse(url);
 
@@ -126,13 +126,13 @@ class AboutScreen extends StatelessWidget {
                   context,
                   icon: Icons.privacy_tip_outlined,
                   label: 'Privacy Policy',
-                  onTap: () => _open(context, privacyPolicyUrl),
+                  onTap: () => openLink(context, privacyPolicyUrl),
                 ),
                 _row(
                   context,
                   icon: Icons.description_outlined,
                   label: 'Terms of Service',
-                  onTap: () => _open(context, termsUrl),
+                  onTap: () => openLink(context, termsUrl),
                   showDivider: false,
                 ),
               ]),

@@ -1,15 +1,14 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'subscription_screen.dart';
 import 'customize_goal_screen.dart';
-import '../services/feature_flags.dart';
 import '../services/api_service.dart';
 import '../widgets/activity_heatmap.dart';
+import '../widgets/pro_lock.dart';
 import '../services/goal_progress.dart';
 import '../services/units.dart';
 import '../services/health_service.dart';
+import '../services/pro_service.dart';
 import '../services/activity_events.dart';
 import '../services/health_import.dart';
 import '../services/activity_totals.dart';
@@ -60,6 +59,8 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
   /// Re-reads the health history, at most every few minutes unless
   /// [force]d: past days barely change, and each read is several queries.
   Future<void> _loadHealthHistory({bool force = false}) async {
+    // Only the insights use it, so without them there is no reason to look.
+    if (ProService().isLocked) return;
     final last = _healthReadAt;
     if (!force &&
         last != null &&
@@ -98,6 +99,27 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
     await _loadHealthHistory(force: true);
   }
 
+  /// Pro went on or off, or the store has only now answered.
+  void _onProChanged() {
+    if (!mounted) return;
+    setState(() {
+      if (_isBeforeFreeMonths(_selectedYear, _selectedMonth)) {
+        final now = DateTime.now();
+        _selectedYear = now.year;
+        _selectedMonth = now.month;
+      }
+    });
+    _loadHealthHistory();
+  }
+
+  /// Whether a month is only for Pro, for someone without it.
+  bool _isBeforeFreeMonths(int year, int month) {
+    final now = DateTime.now();
+    return ProService().isLocked &&
+        DateTime(year, month).isBefore(
+            DateTime(now.year, now.month - ProService.freeMonths + 1));
+  }
+
   void _onActivityChanged() {
     _fetchBackendAnalytics();
     _loadHealthHistory();
@@ -112,11 +134,13 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
     // A workout saved, imported or deleted, a Clique finished, a goal edited,
     // or the app coming back: reload while this tab is on screen.
     ActivityEvents.changed.addListener(_onActivityChanged);
+    ProService().addListener(_onProChanged);
   }
 
   @override
   void dispose() {
     ActivityEvents.changed.removeListener(_onActivityChanged);
+    ProService().removeListener(_onProChanged);
     super.dispose();
   }
 
@@ -182,6 +206,10 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
   ];
 
   void _prevMonth() {
+    if (_isBeforeFreeMonths(_selectedYear, _selectedMonth - 1)) {
+      openPro(context);
+      return;
+    }
     setState(() {
       if (_selectedMonth == 1) {
         _selectedMonth = 12;
@@ -283,12 +311,7 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
 
           // Section 7: Insights, worked out from workouts, steps and goals
           _buildInsights(),
-          const SizedBox(height: 24),
-
-          // Section 8: Locked Premium Overlay. Its numbers are placeholders
-          // behind a blur, so it only shows while there is something to buy.
-          if (FeatureFlags.paywall) _buildLockedAdvancedAnalytics(),
-          const SizedBox(height: 40),
+          const SizedBox(height: 64),
         ],
     );
   }
@@ -994,10 +1017,21 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
                     children: [
                       GestureDetector(
                         onTap: _prevMonth,
-                        child: const Icon(
-                          Icons.chevron_left,
-                          color: Colors.white70,
-                        ),
+                        child: _isBeforeFreeMonths(
+                                _selectedYear, _selectedMonth - 1)
+                            ? const SizedBox.square(
+                                dimension: 24,
+                                child: Icon(
+                                  Icons.lock_outline_rounded,
+                                  color: Colors.white54,
+                                  size: 17,
+                                  semanticLabel: 'Earlier months, with Pro',
+                                ),
+                              )
+                            : const Icon(
+                                Icons.chevron_left,
+                                color: Colors.white70,
+                              ),
                       ),
                       const SizedBox(width: 16),
                       GestureDetector(
@@ -2288,6 +2322,7 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
   /// from figures the app already has; see [ActivityInsights].
   Widget _buildInsights() {
     final data = _analyticsData;
+    final isLocked = ProService().isLocked;
     final insights = data == null
         ? const <Insight>[]
         : ActivityInsights.build(
@@ -2313,6 +2348,17 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
               title: 'Insights unavailable',
               body: 'They will appear once your activity loads.',
             );
+    } else if (isLocked) {
+      final ready = insights.length;
+      content = _buildInsightRow(
+        icon: Icons.insights_rounded,
+        color: _accent,
+        title: ready == 0
+            ? 'See how you are doing'
+            : '$ready insight${ready == 1 ? '' : 's'} ready',
+        body: 'Trends in your training, sleep and heart rate.',
+        trailing: const ProButton(),
+      );
     } else if (insights.isEmpty) {
       content = _buildInsightRow(
         icon: Icons.insights_rounded,
@@ -2334,7 +2380,7 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
 
     // Offered once, under whatever is shown, for someone sharing activity
     // but not yet sleep or resting heart rate.
-    final Widget body = data != null && _offerWellness
+    final Widget body = data != null && _offerWellness && !isLocked
         ? Column(
             children: [
               content,
@@ -2569,211 +2615,6 @@ class _ActivityAnalyticsTabState extends State<ActivityAnalyticsTab> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildLockedAdvancedAnalytics() {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(24),
-      child: Stack(
-        children: [
-          // Background preview cards with mock graphs
-          Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Container(
-                    height: 200,
-                    decoration: BoxDecoration(
-                      color: _cardBg.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'TRAINING LOAD',
-                          style: GoogleFonts.hankenGrotesk(
-                            color: Colors.white38,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Optimal',
-                          style: GoogleFonts.hankenGrotesk(
-                            color: Colors.white70,
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const Spacer(),
-                        SizedBox(
-                          height: 90,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              _buildMockBar(35, _accent),
-                              _buildMockBar(55, _accent),
-                              _buildMockBar(45, Colors.white24),
-                              _buildMockBar(80, _accent),
-                              _buildMockBar(65, _accent),
-                              _buildMockBar(95, _accent),
-                              _buildMockBar(50, Colors.white24),
-                              _buildMockBar(75, _accent),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Container(
-                    height: 200,
-                    decoration: BoxDecoration(
-                      color: _cardBg.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'RECOVERY SCORE',
-                          style: GoogleFonts.hankenGrotesk(
-                            color: Colors.white38,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '84% Good',
-                          style: GoogleFonts.hankenGrotesk(
-                            color: Colors.white70,
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const Spacer(),
-                        Center(
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              SizedBox(
-                                width: 80,
-                                height: 80,
-                                child: CircularProgressIndicator(
-                                  value: 0.84,
-                                  strokeWidth: 8,
-                                  backgroundColor: Colors.white10,
-                                  valueColor: AlwaysStoppedAnimation<Color>(
-                                    _accent.withValues(alpha: 0.6),
-                                  ),
-                                ),
-                              ),
-                              Text(
-                                '84%',
-                                style: GoogleFonts.anybody(
-                                  color: Colors.white70,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Spacer(),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Positioned.fill(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 20.0, sigmaY: 20.0),
-              child: Container(
-                color: Colors.white.withValues(alpha: 0.18),
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.lock_outline_rounded, color: _accent, size: 36),
-                    const SizedBox(height: 10),
-                    Text(
-                      'Unlock Advanced Insights',
-                      style: GoogleFonts.hankenGrotesk(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Get Training Load, Recovery Score, and VO2 Max projections with Fitrybe Premium.',
-                      style: GoogleFonts.hankenGrotesk(
-                        color: Colors.white54,
-                        fontSize: 12,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 16),
-                    SizedBox(
-                      height: 40,
-                      child: ElevatedButton(
-                        onPressed: () {
-                          HapticFeedback.lightImpact();
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => const SubscriptionScreen(),
-                            ),
-                          );
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: _accent,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          padding: const EdgeInsets.symmetric(horizontal: 24),
-                          elevation: 4,
-                        ),
-                        child: Text(
-                          'Upgrade to Premium',
-                          style: GoogleFonts.hankenGrotesk(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMockBar(double height, Color color) {
-    return Container(
-      width: 8,
-      height: height,
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(4),
       ),
     );
   }

@@ -10,7 +10,7 @@ import '../services/units.dart';
 import '../services/when_format.dart';
 import '../services/workout_outbox.dart';
 import '../widgets/workout_map.dart';
-import 'create_post_screen.dart';
+import 'share_workout_screen.dart';
 
 /// When a workout in the log happened. One still on the phone has only its
 /// end; a saved one is filed under the time it finished.
@@ -96,7 +96,12 @@ class _RecordedWorkoutScreenState extends State<RecordedWorkoutScreen> {
     HapticFeedback.mediumImpact();
     final posted = await Navigator.push<bool>(
       context,
-      MaterialPageRoute(builder: (_) => CreatePostScreen(activity: _workout)),
+      MaterialPageRoute(
+        builder: (_) => ShareWorkoutScreen(
+          workout: _workout,
+          pendingId: widget.pendingId,
+        ),
+      ),
     );
     if (posted == true && mounted) Navigator.pop(context);
   }
@@ -257,7 +262,7 @@ class _RecordedWorkoutScreenState extends State<RecordedWorkoutScreen> {
                     const SizedBox(height: 16),
                     Text(
                       refusal == null
-                          ? "Saved on this phone. It uploads by itself when you're back online, and can be shared then."
+                          ? "Saved on this phone. It uploads by itself when you're back online."
                           : 'Saved on this phone, but Fitrybe could not accept it: $refusal',
                       style: GoogleFonts.hankenGrotesk(
                         color: Colors.white54,
@@ -270,29 +275,28 @@ class _RecordedWorkoutScreenState extends State<RecordedWorkoutScreen> {
                 ],
               ),
             ),
-            if (!isPending)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: ElevatedButton.icon(
-                    onPressed: _isDeleting ? null : _share,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _accent,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: const StadiumBorder(),
-                    ),
-                    icon: const Icon(Icons.ios_share_rounded, size: 18),
-                    label: Text(
-                      'Share as post',
-                      style: GoogleFonts.hankenGrotesk(
-                          fontSize: 15, fontWeight: FontWeight.bold),
-                    ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton.icon(
+                  onPressed: _isDeleting ? null : _share,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _accent,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: const StadiumBorder(),
+                  ),
+                  icon: const Icon(Icons.ios_share_rounded, size: 18),
+                  label: Text(
+                    'Share',
+                    style: GoogleFonts.hankenGrotesk(
+                        fontSize: 15, fontWeight: FontWeight.bold),
                   ),
                 ),
               ),
+            ),
           ],
         ),
       ),
